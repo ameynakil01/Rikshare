@@ -16,7 +16,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   />
-  <link rel="stylesheet" href="/static/styles.css?v=20261219b" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261219c" />
 </head>
 <body>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
@@ -421,6 +421,27 @@
               </div>
             </div>
 
+            <!-- Incoming Split Requests (Pinned at top of ride room for immediate visibility) -->
+            <section id="incoming-split-section" class="incoming-split-card is-hidden" aria-live="polite">
+              <div class="overlap-header">
+                <div>
+                  <span class="verify-kicker">SPLIT FARE REQUEST</span>
+                  <h3>Co-Rider Wants to Split Fare</h3>
+                </div>
+                <span id="incoming-split-count" class="savings-pill">1 Request</span>
+              </div>
+              <div id="incoming-split-list" class="overlap-list"></div>
+            </section>
+
+            <!-- Outgoing Split Requests sent while waiting in searching_pool -->
+            <section id="room-outgoing-banner" class="outgoing-banner is-hidden" aria-live="polite">
+              <div class="overlap-header">
+                <h3>Sent Split Requests</h3>
+                <span class="poll-pill">Waiting Approval</span>
+              </div>
+              <div id="room-outgoing-list" class="overlap-list"></div>
+            </section>
+
             <!-- Yellow-and-Black Auto Verification Card (when Driver Assigned) OR Dispatching Card -->
             <div id="p-dispatching-card" class="searching-card">
               <div class="pulse-ring" aria-hidden="true">🛺</div>
@@ -466,18 +487,6 @@
                   </button>
                 </div>
               </div>
-            </section>
-
-            <!-- Incoming Split Requests (for Host/Participants in open pool) -->
-            <section id="incoming-split-section" class="incoming-split-card is-hidden" aria-live="polite">
-              <div class="overlap-header">
-                <div>
-                  <span class="verify-kicker">SPLIT FARE REQUEST</span>
-                  <h3>Co-Rider Wants to Split Fare</h3>
-                </div>
-                <span id="incoming-split-count" class="savings-pill">1 Request</span>
-              </div>
-              <div id="incoming-split-list" class="overlap-list"></div>
             </section>
 
             <!-- Overlapping Riders also visible while in searching_pool -->
@@ -725,6 +734,6 @@
   </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="/static/app.js?v=20261219b"></script>
+  <script src="/static/app.js?v=20261219c"></script>
 </body>
 </html>

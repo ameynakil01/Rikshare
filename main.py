@@ -1109,11 +1109,18 @@ def list_overlapping_rides(
         }
 
         matches = []
+        nearby_open = []
         for candidate in open_rides:
             if candidate["id"] in payload.exclude_ride_ids:
                 continue
             geo_eval = evaluate_geo_match(candidate, payload.pickup, payload.drop)
-            if not geo_eval:
+            pickup_dist_km = haversine_km(
+                candidate["pickup_lat"],
+                candidate["pickup_lng"],
+                payload.pickup.lat,
+                payload.pickup.lng,
+            )
+            if not geo_eval and pickup_dist_km > 5.0:
                 continue
 
             rider_rows = conn.execute(
@@ -1133,9 +1140,10 @@ def list_overlapping_rides(
             projected_split = shares[-1]
             projected_savings = max(0, solo_fare - projected_split)
 
-            score = geo_eval["overlap_pct"] - (geo_eval["pickup_distance_m"] / 100.0)
-            matches.append(
-                {
+            if geo_eval:
+                score = geo_eval["overlap_pct"] - (geo_eval["pickup_distance_m"] / 100.0)
+                item = {
+                    "is_exact_overlap": True,
                     "score": score,
                     "ride_id": candidate["id"],
                     "status": candidate["status"],
@@ -1170,11 +1178,58 @@ def list_overlapping_rides(
                         for r in rider_rows
                     ],
                 }
-            )
+                matches.append(item)
+            else:
+                drop_dist_km = haversine_km(
+                    candidate["drop_lat"],
+                    candidate["drop_lng"],
+                    payload.drop.lat,
+                    payload.drop.lng,
+                )
+                nearby_open.append(
+                    {
+                        "is_exact_overlap": False,
+                        "score": -pickup_dist_km,
+                        "ride_id": candidate["id"],
+                        "status": candidate["status"],
+                        "host_name": candidate["host_name"],
+                        "host_badge": candidate["host_badge"],
+                        "pickup_label": candidate["pickup_label"],
+                        "pickup_lat": candidate["pickup_lat"],
+                        "pickup_lng": candidate["pickup_lng"],
+                        "drop_label": candidate["drop_label"],
+                        "drop_lat": candidate["drop_lat"],
+                        "drop_lng": candidate["drop_lng"],
+                        "seats_occupied": candidate["seats_occupied"],
+                        "max_seats": candidate["max_seats"],
+                        "available_seats": candidate["max_seats"] - candidate["seats_occupied"],
+                        "pickup_distance_m": round(pickup_dist_km * 1000),
+                        "drop_distance_m": round(drop_dist_km * 1000),
+                        "overlap_pct": 0,
+                        "match_reason": f"Pickup {pickup_dist_km:.1f} km away",
+                        "my_distance_km": dist_km,
+                        "solo_fare": solo_fare,
+                        "estimated_split_fare": projected_split,
+                        "estimated_savings": projected_savings,
+                        "combined_total_fare": combined_fare,
+                        "already_requested": candidate["id"] in pending_ride_ids,
+                        "riders": [
+                            {
+                                "full_name": r["full_name"],
+                                "commuter_badge": r["commuter_badge"],
+                                "pickup_label": r["pickup_label"],
+                                "drop_label": r["drop_label"],
+                            }
+                            for r in rider_rows
+                        ],
+                    }
+                )
 
         matches.sort(key=lambda m: m["score"], reverse=True)
+        nearby_open.sort(key=lambda m: m["score"], reverse=True)
         return {
             "matches": matches,
+            "nearby_open": nearby_open,
             "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"]),
         }
 
@@ -1320,7 +1375,15 @@ def respond_to_split_request(
                 "UPDATE split_requests SET status = 'declined', responded_at = ? WHERE id = ?",
                 (now, req_id),
             )
-            return {"ride": build_ride_payload(conn, ride_id)}
+            outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
         ride = conn.execute("SELECT * FROM rides WHERE id = ?", (ride_id,)).fetchone()
         if not ride or ride["status"] not in (
@@ -1414,7 +1477,15 @@ def respond_to_split_request(
                 now,
             ),
         )
-        return {"ride": build_ride_payload(conn, ride_id)}
+        outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
 
 @app.get("/api/rides/history")
@@ -1630,7 +1701,15 @@ def join_ride_room(
             (ride_id, current_user["id"]),
         ).fetchone()
         if already:
-            return {"ride": build_ride_payload(conn, ride_id)}
+            outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
         conn.execute(
             """
@@ -1688,7 +1767,15 @@ def join_ride_room(
             ),
         )
 
-        return {"ride": build_ride_payload(conn, ride_id)}
+        outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
 
 @app.get("/api/rides/{ride_id}/status")
@@ -1709,7 +1796,15 @@ def get_ride_status(ride_id: int, current_user: dict = Depends(get_current_user)
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You are not part of this ride.",
             )
-        return {"ride": build_ride_payload(conn, ride_id)}
+        outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
 
 @app.post("/api/rides/{ride_id}/messages")
@@ -1752,7 +1847,15 @@ def post_ride_message(
                 utc_now_iso(),
             ),
         )
-        return {"ride": build_ride_payload(conn, ride_id)}
+        outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
 
 @app.post("/api/rides/{ride_id}/complete")
@@ -1990,7 +2093,15 @@ def accept_ride_as_driver(
                 utc_now_iso(),
             ),
         )
-        return {"ride": build_ride_payload(conn, ride_id)}
+        outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
 
 @app.post("/api/driver/rides/{ride_id}/start")
@@ -2027,7 +2138,15 @@ def start_ride_as_driver(
                 now,
             ),
         )
-        return {"ride": build_ride_payload(conn, ride_id)}
+        outgoing = (
+            fetch_outgoing_split_requests(conn, current_user["id"])
+            if current_user["role"] == "passenger"
+            else []
+        )
+        return {
+            "ride": build_ride_payload(conn, ride_id),
+            "outgoing_requests": outgoing,
+        }
 
 
 @app.post("/api/driver/rides/{ride_id}/complete")

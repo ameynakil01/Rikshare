@@ -38,6 +38,7 @@
     previewedRideId: null,
     currentRide: null,
     pollTimer: null,
+    pollingRideId: null,
     plannerPollTimer: null,
     lastPassengerMsgCount: 0,
     lastDriverMsgCount: 0,
@@ -559,6 +560,16 @@
       return;
     }
 
+    // Immediately set Haversine preview so overlapping rides load without waiting on OSRM.
+    const straightKm = haversineKm(
+      state.pickup.lat,
+      state.pickup.lng,
+      state.drop.lat,
+      state.drop.lng
+    );
+    state.routeDistanceKm = Number(straightKm.toFixed(2));
+    refreshPlannerOverlaps();
+
     drawOsrmOrHaversineRoute(state.pickup, state.drop, (distanceKm, sourceLabel) => {
       state.routeDistanceKm = Number(distanceKm.toFixed(2));
       const soloFare = calculateAutoFare(state.routeDistanceKm);
@@ -649,6 +660,7 @@
       clearInterval(state.pollTimer);
       state.pollTimer = null;
     }
+    state.pollingRideId = null;
   }
 
   function stopPlannerOverlapPolling() {
@@ -681,12 +693,25 @@
   }
 
   function startPassengerPolling(rideId) {
+    if (state.pollTimer && state.pollingRideId === rideId) return;
     stopPolling();
     stopPlannerOverlapPolling();
+    state.pollingRideId = rideId;
+
     state.pollTimer = setInterval(async () => {
       try {
         const data = await apiFetch(`/api/rides/${rideId}/status`);
         if (!data || !data.ride) return;
+
+        // If our temporary searching_pool ride was cancelled because another host accepted our split request:
+        if (data.ride.status === 'cancelled') {
+          const cur = await apiFetch('/api/rides/current');
+          if (cur && cur.ride && cur.ride.id !== rideId) {
+            applyPassengerRideState(cur.ride);
+            showToast('Split request accepted! Joined the shared auto.', 'success');
+            return;
+          }
+        }
 
         const prevStatus = state.currentRide ? state.currentRide.status : null;
         const prevCount = state.currentRide ? state.currentRide.riders.length : 0;
@@ -695,7 +720,12 @@
           ? (state.currentRide.pending_split_requests || []).length
           : 0;
 
-        applyPassengerRideState(data.ride);
+        applyPassengerRideState(data.ride, true);
+        renderOutgoingRequestsBanner(
+          data.outgoing_requests || [],
+          $('room-outgoing-banner'),
+          $('room-outgoing-list')
+        );
 
         const nextReqCount = (data.ride.pending_split_requests || []).length;
         if (nextReqCount > prevReqCount) {
@@ -748,9 +778,12 @@
     $('passenger-ride-view').classList.toggle('is-hidden', viewName !== 'ride');
   }
 
-  function renderOutgoingRequestsBanner(requests) {
-    const banner = $('outgoing-split-banner');
-    const list = $('outgoing-split-list');
+  function renderOutgoingRequestsBanner(
+    requests,
+    banner = $('outgoing-split-banner'),
+    list = $('outgoing-split-list')
+  ) {
+    if (!banner || !list) return;
     list.innerHTML = '';
     if (!requests || !requests.length) {
       banner.classList.add('is-hidden');
@@ -784,8 +817,12 @@
           const res = await apiFetch(`/api/rides/split-requests/${req.id}/cancel`, {
             method: 'POST',
           });
-          renderOutgoingRequestsBanner(res.outgoing_requests || []);
-          await refreshPlannerOverlaps();
+          renderOutgoingRequestsBanner(res.outgoing_requests || [], banner, list);
+          if (state.currentRide) {
+            await refreshRoomOverlaps(state.currentRide);
+          } else {
+            await refreshPlannerOverlaps();
+          }
           showToast('Split request cancelled.');
         } catch (err) {
           showToast(err.message, 'error');
@@ -799,19 +836,24 @@
     });
   }
 
-  function renderOverlappingList(sectionEl, listEl, matches, ridePayload) {
+  function renderOverlappingList(sectionEl, listEl, matches, ridePayload, nearbyOpen = []) {
     listEl.innerHTML = '';
-    if (!matches || !matches.length) {
+    const combined = [
+      ...(matches || []),
+      ...(nearbyOpen || []),
+    ];
+
+    if (!combined.length) {
       sectionEl.classList.remove('is-hidden');
       const empty = document.createElement('p');
       empty.className = 'muted-text';
-      empty.textContent = 'No overlapping co-riders on this corridor right now. Click "Find Share" to open your route for others!';
+      empty.textContent = 'No open auto pools nearby right now. Click "Find Share" to open your route for co-riders!';
       listEl.appendChild(empty);
       return;
     }
 
     sectionEl.classList.remove('is-hidden');
-    matches.forEach((m) => {
+    combined.forEach((m) => {
       const card = document.createElement('article');
       card.className = `overlap-card ${state.previewedPeerId === m.ride_id ? 'is-previewed' : ''}`;
 
@@ -837,8 +879,8 @@
       left.appendChild(detailSub);
 
       const badge = document.createElement('span');
-      badge.className = 'savings-pill';
-      badge.textContent = `${m.overlap_pct}% Overlap`;
+      badge.className = m.is_exact_overlap ? 'savings-pill' : 'poll-pill';
+      badge.textContent = m.is_exact_overlap ? `${m.overlap_pct}% Overlap` : 'Nearby Open Pool';
 
       top.appendChild(left);
       top.appendChild(badge);
@@ -863,7 +905,7 @@
       seeBtn.textContent = 'See Path on Map';
       seeBtn.addEventListener('click', () => {
         showPeerPathOnMap(m);
-        renderOverlappingList(sectionEl, listEl, matches, ridePayload);
+        renderOverlappingList(sectionEl, listEl, matches, ridePayload, nearbyOpen);
       });
 
       const reqBtn = document.createElement('button');
@@ -898,6 +940,13 @@
         }),
       });
       renderOutgoingRequestsBanner(res.outgoing_requests || []);
+      if (state.currentRide) {
+        renderOutgoingRequestsBanner(
+          res.outgoing_requests || [],
+          $('room-outgoing-banner'),
+          $('room-outgoing-list')
+        );
+      }
       showToast('Split request sent! Waiting for co-rider approval.', 'success');
       if (state.pickup && state.drop && !state.currentRide) {
         await refreshPlannerOverlaps();
@@ -925,7 +974,8 @@
         $('planner-overlap-section'),
         $('planner-overlap-list'),
         data.matches || [],
-        payload
+        payload,
+        data.nearby_open || []
       );
       renderOutgoingRequestsBanner(data.outgoing_requests || []);
     } catch {
@@ -953,14 +1003,16 @@
         body: JSON.stringify(payload),
       });
       const matches = data.matches || [];
-      if (!matches.length) {
+      const nearby = data.nearby_open || [];
+      if (!matches.length && !nearby.length) {
         $('room-overlap-section').classList.add('is-hidden');
       } else {
         renderOverlappingList(
           $('room-overlap-section'),
           $('room-overlap-list'),
           matches,
-          payload
+          payload,
+          nearby
         );
       }
     } catch {
@@ -1282,7 +1334,7 @@
     }
   }
 
-  function applyPassengerRideState(ride) {
+  function applyPassengerRideState(ride, fromPoll = false) {
     state.currentRide = ride;
     if (!ride || ride.status === 'cancelled' || ride.status === 'completed') {
       stopPolling();
@@ -1365,7 +1417,7 @@
     renderIncomingSplitRequests(ride);
     if (ride.status !== 'searching_pool' || ride.is_solo || ride.riders.length > 1) {
       $('room-overlap-section').classList.add('is-hidden');
-    } else {
+    } else if (!fromPoll) {
       refreshRoomOverlaps(ride);
     }
 
