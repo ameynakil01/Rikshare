@@ -1323,11 +1323,6 @@
     });
     $('register-form').addEventListener('submit', handleRegister);
 
-    // 1-Click Pre-seeded Demo Captain Account
-    $('demo-driver-btn').addEventListener('click', () =>
-      handleLogin('driver1@rikshare.in', 'demo1234')
-    );
-
     $('logout-btn').addEventListener('click', handleLogout);
 
     // Passenger map & booking

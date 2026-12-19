@@ -5,7 +5,7 @@
 ## Key Features
 
 - **Single-Service Architecture (< 150 MB RAM):** One FastAPI process serves both REST APIs and static frontend files (`/static/index.html`, `/static/styles.css`, `/static/app.js`).
-- **Role-Based Auth & Vehicle Profiles:** SQLite (`rikshare.db`) with salted SHA-256 (`hashlib` + `secrets`) password hashing, Bearer session tokens, Passenger vs. Auto Driver (Captain) registration (including Auto Plate, Model/Fuel Type, License ID, and Seat Capacity), plus a 1-click Demo Auto Driver (Captain) login.
+- **Role-Based Auth & Vehicle Profiles:** SQLite (`rikshare.db`) with salted SHA-256 (`hashlib` + `secrets`) password hashing, Bearer session tokens, and Passenger vs. Auto Driver (Captain) registration (including Auto Plate, Model/Fuel Type, License ID, and Seat Capacity).
 - **Interactive Maps & Routing (Zero API Keys):** Leaflet.js + OpenStreetMap tiles, Nominatim search, quick presets, custom lat/lng entry, and OSRM routing (`router.project-osrm.org`) with pure Python/JS Haversine fallback.
 - **Geo-Spatial Route Overlap Engine (Pure Python `math`):**
   - Matches passengers whose pickups are within **800 m** (Haversine distance).
@@ -43,7 +43,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
 Open `http://localhost:8000` across separate browser windows/profiles:
 - **Window 1:** Create and log in as Passenger 1, pick *FC Road Main Gate* → *Pune Railway Station*, click **Find Auto Share**.
 - **Window 2:** Create and log in as Passenger 2, pick *Fergusson College Gate 2* → *Shivajinagar Metro Station*, click **Find Auto Share** → **Accept & Share**.
-- **Window 3:** Click **Demo Auto Driver (Captain)** (*Ramesh Pawar · MH-09 DK 4512*) or register a new Captain, click **Accept Ride**, **Start Trip**, and **Complete Trip & Collect Fare**.
+- **Window 3:** Create and log in as an Auto Driver (Captain), click **Accept Ride**, **Start Trip**, and **Complete Trip & Collect Fare**.
 
 ## Deploy on Render (512 MB Free Tier)
 

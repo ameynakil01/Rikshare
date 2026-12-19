@@ -140,7 +140,7 @@ def ensure_columns(
 
 
 def init_db() -> None:
-    """Create/migrate SQLite schema and seed demo passenger and driver accounts."""
+    """Create/migrate SQLite schema and ensure no demo accounts remain."""
     with get_db() as conn:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(
@@ -282,54 +282,7 @@ def init_db() -> None:
             "UPDATE rides SET status = 'waiting_driver' WHERE status IN ('matched', 'active', 'solo')"
         )
 
-        conn.execute("DELETE FROM users WHERE is_demo = 1 AND role = 'passenger'")
-
-        now = utc_now_iso()
-        demo_users = [
-            {
-                "role": "driver",
-                "full_name": "Ramesh Pawar",
-                "identifier": "driver1@rikshare.in",
-                "phone": "+91 98220 45120",
-                "password": "demo1234",
-                "commuter_badge": "Verified Captain",
-                "vehicle_number": "MH-09 DK 4512",
-                "vehicle_model": "Bajaj RE CNG",
-                "license_number": "MH09-2022008914",
-                "seat_capacity": 3,
-                "is_online": 1,
-            },
-        ]
-
-        for u in demo_users:
-            existing = conn.execute(
-                "SELECT id FROM users WHERE identifier = ?", (u["identifier"],)
-            ).fetchone()
-            if not existing:
-                conn.execute(
-                    """
-                    INSERT INTO users (
-                        role, full_name, identifier, phone, password_hash,
-                        commuter_badge, vehicle_number, vehicle_model, license_number,
-                        seat_capacity, is_online, rides_shared, total_saved,
-                        trips_completed, total_earnings, is_demo, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 1, ?)
-                    """,
-                    (
-                        u["role"],
-                        u["full_name"],
-                        u["identifier"],
-                        u["phone"],
-                        hash_password(u["password"]),
-                        u["commuter_badge"],
-                        u["vehicle_number"],
-                        u["vehicle_model"],
-                        u["license_number"],
-                        u["seat_capacity"],
-                        u["is_online"],
-                        now,
-                    ),
-                )
+        conn.execute("DELETE FROM users WHERE is_demo = 1")
 
 
 @asynccontextmanager
