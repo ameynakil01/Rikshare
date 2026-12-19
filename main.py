@@ -279,6 +279,7 @@ def init_db() -> None:
                 ("is_online", "INTEGER NOT NULL DEFAULT 0"),
                 ("trips_completed", "INTEGER NOT NULL DEFAULT 0"),
                 ("total_earnings", "INTEGER NOT NULL DEFAULT 0"),
+                ("upi_id", "TEXT NOT NULL DEFAULT ''"),
             ],
         )
         ensure_columns(
@@ -289,10 +290,20 @@ def init_db() -> None:
                 ("is_solo", "INTEGER NOT NULL DEFAULT 0"),
                 ("driver_name", "TEXT NOT NULL DEFAULT ''"),
                 ("driver_phone", "TEXT NOT NULL DEFAULT ''"),
+                ("driver_upi", "TEXT NOT NULL DEFAULT ''"),
                 ("vehicle_number", "TEXT NOT NULL DEFAULT ''"),
                 ("vehicle_model", "TEXT NOT NULL DEFAULT ''"),
                 ("license_number", "TEXT NOT NULL DEFAULT ''"),
                 ("started_at", "TEXT"),
+            ],
+        )
+        ensure_columns(
+            conn,
+            "ride_riders",
+            [
+                ("payment_status", "TEXT NOT NULL DEFAULT 'unpaid'"),
+                ("payment_method", "TEXT NOT NULL DEFAULT ''"),
+                ("paid_at", "TEXT"),
             ],
         )
 
@@ -335,6 +346,7 @@ class RegisterRequest(BaseModel):
     vehicle_model: str = Field(default="", max_length=48)
     license_number: str = Field(default="", max_length=36)
     seat_capacity: int = Field(default=3, ge=1, le=6)
+    upi_id: str = Field(default="", max_length=64)
 
 
 class LoginRequest(BaseModel):
@@ -380,6 +392,19 @@ class SplitRespondRequest(BaseModel):
     action: Literal["accept", "decline"]
 
 
+class DriverUpiRequest(BaseModel):
+    upi_id: str = Field(..., min_length=3, max_length=64)
+
+
+class PaymentIntentRequest(BaseModel):
+    method: Literal["upi", "cash"]
+
+
+class MarkPaidRequest(BaseModel):
+    paid: bool = True
+    method: Literal["upi", "cash"] = "upi"
+
+
 # ---------------------------------------------------------------------------
 # Auth & Role Helpers
 # ---------------------------------------------------------------------------
@@ -400,6 +425,7 @@ def serialize_user(row: sqlite3.Row) -> dict:
         "total_saved": row["total_saved"],
         "trips_completed": row["trips_completed"],
         "total_earnings": row["total_earnings"],
+        "upi_id": row["upi_id"],
         "is_demo": bool(row["is_demo"]),
     }
 
@@ -682,6 +708,7 @@ def build_ride_payload(conn: sqlite3.Connection, ride_id: int) -> dict:
             "driver_id": ride["driver_id"],
             "driver_name": ride["driver_name"],
             "driver_phone": ride["driver_phone"],
+            "driver_upi": ride["driver_upi"],
             "vehicle_number": ride["vehicle_number"],
             "vehicle_model": ride["vehicle_model"],
             "license_number": ride["license_number"],
@@ -727,6 +754,9 @@ def build_ride_payload(conn: sqlite3.Connection, ride_id: int) -> dict:
                 "solo_fare": r["solo_fare"],
                 "split_fare": r["split_fare"],
                 "saved_amount": r["saved_amount"],
+                "payment_status": r["payment_status"],
+                "payment_method": r["payment_method"],
+                "paid_at": r["paid_at"],
             }
             for r in riders
         ],
@@ -923,12 +953,18 @@ def register(payload: RegisterRequest):
     vehicle_model = payload.vehicle_model.strip()
     license_number = payload.license_number.strip().upper()
     seat_capacity = payload.seat_capacity
+    upi_id = payload.upi_id.strip()
 
     if payload.role == "driver":
         if not vehicle_number or not vehicle_model or not license_number:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Drivers must provide Auto Number Plate, Auto Model, and Driving License ID.",
+            )
+        if upi_id and "@" not in upi_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Enter a valid UPI ID (e.g., ramesh@okicici).",
             )
         badge = "Verified Captain"
         is_online = 1
@@ -937,6 +973,7 @@ def register(payload: RegisterRequest):
         vehicle_number = ""
         vehicle_model = ""
         license_number = ""
+        upi_id = ""
         seat_capacity = 3
         is_online = 0
 
@@ -956,8 +993,8 @@ def register(payload: RegisterRequest):
                 role, full_name, identifier, phone, password_hash,
                 commuter_badge, vehicle_number, vehicle_model, license_number,
                 seat_capacity, is_online, rides_shared, total_saved,
-                trips_completed, total_earnings, is_demo, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, ?)
+                trips_completed, total_earnings, upi_id, is_demo, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, 0, ?)
             """,
             (
                 payload.role,
@@ -971,6 +1008,7 @@ def register(payload: RegisterRequest):
                 license_number,
                 seat_capacity,
                 is_online,
+                upi_id,
                 now,
             ),
         )
@@ -1375,15 +1413,7 @@ def respond_to_split_request(
                 "UPDATE split_requests SET status = 'declined', responded_at = ? WHERE id = ?",
                 (now, req_id),
             )
-            outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+            return {"ride": build_ride_payload(conn, ride_id)}
 
         ride = conn.execute("SELECT * FROM rides WHERE id = ?", (ride_id,)).fetchone()
         if not ride or ride["status"] not in (
@@ -1477,15 +1507,7 @@ def respond_to_split_request(
                 now,
             ),
         )
-        outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+        return {"ride": build_ride_payload(conn, ride_id)}
 
 
 @app.get("/api/rides/history")
@@ -1701,15 +1723,7 @@ def join_ride_room(
             (ride_id, current_user["id"]),
         ).fetchone()
         if already:
-            outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+            return {"ride": build_ride_payload(conn, ride_id)}
 
         conn.execute(
             """
@@ -1767,15 +1781,7 @@ def join_ride_room(
             ),
         )
 
-        outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+        return {"ride": build_ride_payload(conn, ride_id)}
 
 
 @app.get("/api/rides/{ride_id}/status")
@@ -1847,15 +1853,7 @@ def post_ride_message(
                 utc_now_iso(),
             ),
         )
-        outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+        return {"ride": build_ride_payload(conn, ride_id)}
 
 
 @app.post("/api/rides/{ride_id}/complete")
@@ -1955,6 +1953,32 @@ def cancel_or_leave_ride(ride_id: int, current_user: dict = Depends(get_current_
 # ---------------------------------------------------------------------------
 # Auto Driver (Captain) Dispatch Endpoints
 # ---------------------------------------------------------------------------
+@app.post("/api/rides/{ride_id}/payment-intent")
+def set_rider_payment_intent(
+    ride_id: int,
+    payload: PaymentIntentRequest,
+    current_user: dict = Depends(require_passenger),
+):
+    """Record whether passenger chose direct UPI Pay or Cash before Captain confirms."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, payment_status FROM ride_riders WHERE ride_id = ? AND user_id = ?",
+            (ride_id, current_user["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=403, detail="Not part of this ride.")
+        if row["payment_status"] != "paid":
+            conn.execute(
+                """
+                UPDATE ride_riders
+                SET payment_status = 'pending_confirm', payment_method = ?
+                WHERE id = ?
+                """,
+                (payload.method, row["id"]),
+            )
+        return {"ride": build_ride_payload(conn, ride_id)}
+
+
 @app.post("/api/driver/duty")
 def toggle_driver_duty(
     payload: DutyToggleRequest, current_user: dict = Depends(require_driver)
@@ -2013,6 +2037,95 @@ def get_driver_requests(current_user: dict = Depends(require_driver)):
         }
 
 
+@app.post("/api/driver/upi")
+def update_driver_upi(
+    payload: DriverUpiRequest, current_user: dict = Depends(require_driver)
+):
+    """Update Captain UPI ID and sync onto any currently assigned ride."""
+    upi = payload.upi_id.strip()
+    if "@" not in upi or " " in upi:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter a valid UPI ID (e.g., ramesh@okicici).",
+        )
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE users SET upi_id = ? WHERE id = ?", (upi, current_user["id"])
+        )
+        conn.execute(
+            """
+            UPDATE rides SET driver_upi = ?
+            WHERE driver_id = ? AND status IN ('driver_assigned', 'in_progress')
+            """,
+            (upi, current_user["id"]),
+        )
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE id = ?", (current_user["id"],)
+        ).fetchone()
+        return {"user": serialize_user(user_row)}
+
+
+@app.post("/api/driver/rides/{ride_id}/riders/{rider_user_id}/mark-paid")
+def driver_mark_rider_paid(
+    ride_id: int,
+    rider_user_id: int,
+    payload: MarkPaidRequest,
+    current_user: dict = Depends(require_driver),
+):
+    """Allow assigned Captain to confirm a passenger's UPI or Cash payment."""
+    now = utc_now_iso()
+    with get_db() as conn:
+        ride = conn.execute("SELECT * FROM rides WHERE id = ?", (ride_id,)).fetchone()
+        if not ride or ride["driver_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Ride not assigned to you.")
+
+        rr = conn.execute(
+            """
+            SELECT rr.*, u.full_name
+            FROM ride_riders rr
+            JOIN users u ON u.id = rr.user_id
+            WHERE rr.ride_id = ? AND rr.user_id = ?
+            """,
+            (ride_id, rider_user_id),
+        ).fetchone()
+        if not rr:
+            raise HTTPException(status_code=404, detail="Passenger not found on this ride.")
+
+        if payload.paid:
+            conn.execute(
+                """
+                UPDATE ride_riders
+                SET payment_status = 'paid', payment_method = ?, paid_at = ?
+                WHERE id = ?
+                """,
+                (payload.method, now, rr["id"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO messages (ride_id, user_id, sender_name, sender_badge, content, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ride_id,
+                    current_user["id"],
+                    "RikShare",
+                    "System",
+                    f"Captain confirmed ₹{rr['split_fare']} paid by {rr['full_name']} ({payload.method.upper()}).",
+                    now,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE ride_riders
+                SET payment_status = 'unpaid', payment_method = '', paid_at = NULL
+                WHERE id = ?
+                """,
+                (rr["id"],),
+            )
+        return {"ride": build_ride_payload(conn, ride_id)}
+
+
 @app.post("/api/driver/rides/{ride_id}/accept")
 def accept_ride_as_driver(
     ride_id: int, current_user: dict = Depends(require_driver)
@@ -2060,6 +2173,7 @@ def accept_ride_as_driver(
                 auto_number = ?,
                 driver_name = ?,
                 driver_phone = ?,
+                driver_upi = ?,
                 vehicle_number = ?,
                 vehicle_model = ?,
                 license_number = ?
@@ -2070,6 +2184,7 @@ def accept_ride_as_driver(
                 driver_row["vehicle_number"],
                 driver_row["full_name"],
                 driver_row["phone"] or driver_row["identifier"],
+                driver_row["upi_id"],
                 driver_row["vehicle_number"],
                 driver_row["vehicle_model"],
                 driver_row["license_number"],
@@ -2093,15 +2208,7 @@ def accept_ride_as_driver(
                 utc_now_iso(),
             ),
         )
-        outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+        return {"ride": build_ride_payload(conn, ride_id)}
 
 
 @app.post("/api/driver/rides/{ride_id}/start")
@@ -2138,15 +2245,7 @@ def start_ride_as_driver(
                 now,
             ),
         )
-        outgoing = (
-            fetch_outgoing_split_requests(conn, current_user["id"])
-            if current_user["role"] == "passenger"
-            else []
-        )
-        return {
-            "ride": build_ride_payload(conn, ride_id),
-            "outgoing_requests": outgoing,
-        }
+        return {"ride": build_ride_payload(conn, ride_id)}
 
 
 @app.post("/api/driver/rides/{ride_id}/complete")

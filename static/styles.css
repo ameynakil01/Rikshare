@@ -1658,6 +1658,125 @@ select:focus {
   color: var(--brand-yellow);
 }
 
+.captain-upi-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.captain-upi-bar input {
+  flex: 1;
+  background-color: #1F2937;
+  color: #FFFFFF;
+  border-color: #374151;
+  padding: 7px 10px;
+  font-size: 0.8125rem;
+}
+
+.captain-upi-bar input::placeholder {
+  color: #9CA3AF;
+}
+
+/* Direct-to-Captain UPI Payment Card */
+.payment-card {
+  background: linear-gradient(135deg, #FFFBEB 0%, #FFFFFF 65%);
+  border: 2px solid var(--brand-yellow);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.payment-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.payment-amount-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.payment-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.payment-actions .btn {
+  flex: 1;
+  padding: 9px 12px;
+  font-size: 0.84rem;
+}
+
+.upi-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background-color: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.upi-qr-box {
+  width: 170px;
+  height: 170px;
+  display: grid;
+  place-items: center;
+}
+
+.upi-qr-box svg {
+  width: 100%;
+  height: 100%;
+}
+
+.pay-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pay-paid {
+  background-color: var(--status-green-bg);
+  color: var(--status-green);
+  border: 1px solid #86EFAC;
+}
+
+.pay-pending {
+  background-color: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FCD34D;
+}
+
+.pay-unpaid {
+  background-color: #F3F4F6;
+  color: var(--ink-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.driver-pay-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .driver-subview {
   display: flex;
   flex-direction: column;

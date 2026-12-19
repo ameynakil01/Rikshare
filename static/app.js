@@ -259,6 +259,7 @@
       vehicle_model: $('reg-vehicle-model').value,
       license_number: $('reg-license-number').value.trim().toUpperCase(),
       seat_capacity: Number($('reg-seat-capacity').value) || 3,
+      upi_id: $('reg-upi-id').value.trim(),
     };
 
     try {
@@ -1249,7 +1250,132 @@
     await handleRequestSoloDirect();
   }
 
-  function renderRidersList(containerEl, ride) {
+  function formatPaymentBadge(rider) {
+    const methodLabel = rider.payment_method ? ` (${rider.payment_method.toUpperCase()})` : '';
+    if (rider.payment_status === 'paid') {
+      return { text: `Paid ✓${methodLabel}`, cls: 'pay-badge pay-paid' };
+    }
+    if (rider.payment_status === 'pending_confirm') {
+      return { text: `Confirming${methodLabel}`, cls: 'pay-badge pay-pending' };
+    }
+    return { text: 'Unpaid', cls: 'pay-badge pay-unpaid' };
+  }
+
+  function buildUpiDeepLink(upiId, driverName, amount, rideId) {
+    const params = new URLSearchParams({
+      pa: upiId,
+      pn: driverName || 'RikShare Captain',
+      am: String(amount),
+      cu: 'INR',
+      tn: `RikShare Ride #${rideId}`,
+    });
+    return `upi://pay?${params.toString()}`;
+  }
+
+  function renderUpiQrCode(upiUri) {
+    const box = $('p-upi-qr-box');
+    if (!box) return;
+    box.innerHTML = '';
+    if (typeof window.qrcode !== 'function') {
+      box.textContent = 'QR renderer offline — use Pay via UPI App or Copy UPI.';
+      return;
+    }
+    const qr = window.qrcode(0, 'M');
+    qr.addData(upiUri);
+    qr.make();
+    box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
+  }
+
+  function renderPassengerPaymentCard(ride) {
+    const card = $('p-payment-card');
+    if (!card) return;
+    if (!ride.driver) {
+      card.classList.add('is-hidden');
+      $('p-upi-qr-wrap').classList.add('is-hidden');
+      return;
+    }
+
+    const me = ride.riders.find((r) => state.user && r.user_id === state.user.id);
+    if (!me) {
+      card.classList.add('is-hidden');
+      return;
+    }
+
+    card.classList.remove('is-hidden');
+    $('p-pay-amount').textContent = `₹${me.split_fare}`;
+
+    const badgeInfo = formatPaymentBadge(me);
+    const pill = $('p-pay-status-pill');
+    pill.textContent = badgeInfo.text;
+    pill.className = badgeInfo.cls;
+
+    const upiId = (ride.driver.driver_upi || '').trim();
+    const hasUpi = Boolean(upiId);
+    const upiLink = $('p-upi-pay-link');
+    const toggleQrBtn = $('p-toggle-qr-btn');
+    const copyUpiBtn = $('p-copy-upi-btn');
+    const cashBtn = $('p-pay-cash-btn');
+    const isPaid = me.payment_status === 'paid';
+
+    if (hasUpi) {
+      const uri = buildUpiDeepLink(upiId, ride.driver.driver_name, me.split_fare, ride.id);
+      $('p-pay-upi-text').textContent = `Captain UPI: ${upiId}`;
+      upiLink.href = uri;
+      upiLink.textContent = `Pay ₹${me.split_fare} via UPI`;
+      upiLink.classList.toggle('is-hidden', isPaid);
+      toggleQrBtn.classList.toggle('is-hidden', isPaid);
+      copyUpiBtn.classList.remove('is-hidden');
+      if (!$('p-upi-qr-wrap').classList.contains('is-hidden')) {
+        renderUpiQrCode(uri);
+      }
+    } else {
+      $('p-pay-upi-text').textContent = 'Captain accepts Cash (UPI ID not set by captain)';
+      upiLink.classList.add('is-hidden');
+      toggleQrBtn.classList.add('is-hidden');
+      copyUpiBtn.classList.add('is-hidden');
+      $('p-upi-qr-wrap').classList.add('is-hidden');
+    }
+
+    cashBtn.classList.toggle('is-hidden', isPaid);
+  }
+
+  async function submitPassengerPaymentIntent(method) {
+    if (!state.currentRide) return;
+    try {
+      const res = await apiFetch(`/api/rides/${state.currentRide.id}/payment-intent`, {
+        method: 'POST',
+        body: JSON.stringify({ method }),
+      });
+      applyPassengerRideState(res.ride, true);
+      showToast(
+        method === 'upi'
+          ? 'UPI payment opened — waiting for Captain confirmation.'
+          : 'Marked Paying Cash — hand fare to Captain.',
+        'info'
+      );
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function handleDriverMarkPaid(rideId, riderUserId, paid, method) {
+    try {
+      const res = await apiFetch(
+        `/api/driver/rides/${rideId}/riders/${riderUserId}/mark-paid`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ paid, method }),
+        }
+      );
+      state.currentRide = res.ride;
+      renderDriverActiveTrip(res.ride);
+      showToast(paid ? `Payment confirmed (${method.toUpperCase()}).` : 'Marked unpaid.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderRidersList(containerEl, ride, isDriverView = false) {
     containerEl.innerHTML = '';
     ride.riders.forEach((rider) => {
       const isMe = state.user && rider.user_id === state.user.id;
@@ -1268,6 +1394,14 @@
       badgeSpan.textContent = rider.commuter_badge;
       nameLine.appendChild(nameSpan);
       nameLine.appendChild(badgeSpan);
+
+      if (ride.driver) {
+        const payBadgeInfo = formatPaymentBadge(rider);
+        const payPill = document.createElement('span');
+        payPill.className = payBadgeInfo.cls;
+        payPill.textContent = payBadgeInfo.text;
+        nameLine.appendChild(payPill);
+      }
 
       const sub = document.createElement('div');
       sub.className = 'rider-sub';
@@ -1296,6 +1430,41 @@
         soloNote.className = 'rider-sub';
         soloNote.textContent = `Solo ₹${rider.solo_fare}`;
         fareCol.appendChild(soloNote);
+      }
+
+      if (isDriverView) {
+        const payActions = document.createElement('div');
+        payActions.className = 'driver-pay-actions';
+        if (rider.payment_status === 'paid') {
+          const undoBtn = document.createElement('button');
+          undoBtn.type = 'button';
+          undoBtn.className = 'btn btn-ghost-sm';
+          undoBtn.textContent = 'Undo Paid';
+          undoBtn.addEventListener('click', () =>
+            handleDriverMarkPaid(ride.id, rider.user_id, false, rider.payment_method || 'upi')
+          );
+          payActions.appendChild(undoBtn);
+        } else {
+          const upiBtn = document.createElement('button');
+          upiBtn.type = 'button';
+          upiBtn.className = 'btn btn-primary btn-xs';
+          upiBtn.textContent = 'Paid (UPI)';
+          upiBtn.addEventListener('click', () =>
+            handleDriverMarkPaid(ride.id, rider.user_id, true, 'upi')
+          );
+
+          const cashBtn = document.createElement('button');
+          cashBtn.type = 'button';
+          cashBtn.className = 'btn btn-dark-xs';
+          cashBtn.textContent = 'Paid (Cash)';
+          cashBtn.addEventListener('click', () =>
+            handleDriverMarkPaid(ride.id, rider.user_id, true, 'cash')
+          );
+
+          payActions.appendChild(upiBtn);
+          payActions.appendChild(cashBtn);
+        }
+        fareCol.appendChild(payActions);
       }
 
       row.appendChild(meta);
@@ -1429,7 +1598,8 @@
       ? 'Full Fare · No Bill Splitting'
       : 'Share = Total × (Your km ÷ Sum km)';
     $('p-total-fare').textContent = `₹${ride.total_fare}`;
-    renderRidersList($('p-riders-list'), ride);
+    renderRidersList($('p-riders-list'), ride, false);
+    renderPassengerPaymentCard(ride);
     renderChatBox($('p-chat-box'), ride.messages, 'lastPassengerMsgCount');
 
     // Disable cancel when in_progress, hide fallback settle when driver is assigned
@@ -1510,6 +1680,30 @@
     dutyBtn.classList.toggle('is-offline', !user.is_online);
     $('driver-duty-label').textContent = user.is_online ? 'ON DUTY · ONLINE' : 'OFFLINE · GO ONLINE';
     $('driver-poll-badge').textContent = user.is_online ? 'Live Feed · 3s' : 'Paused (Offline)';
+
+    const upiInput = $('d-upi-input');
+    if (upiInput && document.activeElement !== upiInput) {
+      upiInput.value = user.upi_id || '';
+    }
+  }
+
+  async function handleSaveDriverUpi() {
+    const upi = $('d-upi-input').value.trim();
+    if (!upi || !upi.includes('@')) {
+      showToast('Enter a valid UPI ID (e.g., ramesh@okicici).', 'error');
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/driver/upi', {
+        method: 'POST',
+        body: JSON.stringify({ upi_id: upi }),
+      });
+      updateUserNavbar(res.user);
+      renderCaptainHeader(res.user);
+      showToast('Captain UPI ID saved!', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   }
 
   async function handleToggleDriverDuty() {
@@ -1691,7 +1885,7 @@
     $('d-total-fare').textContent = `₹${ride.total_fare}`;
     $('d-route-summary').textContent = `${ride.pickup_label} → ${ride.drop_label}`;
 
-    renderRidersList($('d-riders-list'), ride);
+    renderRidersList($('d-riders-list'), ride, true);
     renderChatBox($('d-chat-box'), ride.messages, 'lastDriverMsgCount');
 
     $('d-start-trip-btn').classList.toggle('is-hidden', isInProgress);
@@ -1989,8 +2183,35 @@
     on('p-settle-btn', 'click', handlePassengerSettleFallback);
     on('p-cancel-btn', 'click', handlePassengerCancel);
 
+    // Direct-to-Captain UPI & Cash actions
+    on('p-upi-pay-link', 'click', () => submitPassengerPaymentIntent('upi'));
+    on('p-pay-cash-btn', 'click', () => submitPassengerPaymentIntent('cash'));
+    on('p-copy-upi-btn', 'click', () => {
+      if (state.currentRide && state.currentRide.driver && state.currentRide.driver.driver_upi) {
+        copyText(state.currentRide.driver.driver_upi, 'Captain UPI ID copied!');
+      }
+    });
+    on('p-toggle-qr-btn', 'click', () => {
+      const wrap = $('p-upi-qr-wrap');
+      if (!wrap) return;
+      const willShow = wrap.classList.contains('is-hidden');
+      wrap.classList.toggle('is-hidden', !willShow);
+      $('p-toggle-qr-btn').textContent = willShow ? 'Hide UPI QR' : 'Show UPI QR';
+      if (willShow && state.currentRide && state.currentRide.driver) {
+        const me = state.currentRide.riders.find((r) => state.user && r.user_id === state.user.id);
+        const uri = buildUpiDeepLink(
+          state.currentRide.driver.driver_upi,
+          state.currentRide.driver.driver_name,
+          me ? me.split_fare : state.currentRide.total_fare,
+          state.currentRide.id
+        );
+        renderUpiQrCode(uri);
+      }
+    });
+
     // Driver Captain dashboard
     on('driver-duty-btn', 'click', handleToggleDriverDuty);
+    on('d-save-upi-btn', 'click', handleSaveDriverUpi);
     document.querySelectorAll('.d-quick-chip').forEach((chip) => {
       chip.addEventListener('click', () => sendRideMessage(chip.dataset.msg, 'driver'));
     });

@@ -16,7 +16,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   />
-  <link rel="stylesheet" href="/static/styles.css?v=20261219c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261219d" />
 </head>
 <body>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
@@ -204,6 +204,16 @@
                   value="3"
                 />
               </div>
+            </div>
+            <div class="field-group">
+              <label for="reg-upi-id">Captain UPI ID (For Direct Fare Payments)</label>
+              <input
+                id="reg-upi-id"
+                name="upi_id"
+                type="text"
+                placeholder="e.g., ramesh@okicici or 9822045120@ybl"
+                maxlength="64"
+              />
             </div>
           </div>
 
@@ -515,6 +525,40 @@
               <div id="p-riders-list" class="riders-list"></div>
             </section>
 
+            <!-- Direct-to-Captain UPI / Cash Payment Card -->
+            <section id="p-payment-card" class="payment-card is-hidden" aria-label="Direct payment to captain">
+              <div class="payment-top">
+                <div>
+                  <span class="box-label">Your Share to Pay Captain</span>
+                  <div class="payment-amount-row">
+                    <strong id="p-pay-amount" class="big-fare">₹0</strong>
+                    <span id="p-pay-status-pill" class="pay-badge pay-unpaid">Unpaid</span>
+                  </div>
+                  <div id="p-pay-upi-text" class="overlap-sub">Direct to Captain</div>
+                </div>
+                <button type="button" id="p-copy-upi-btn" class="btn btn-ghost-sm is-hidden">
+                  Copy UPI
+                </button>
+              </div>
+
+              <div class="payment-actions">
+                <a id="p-upi-pay-link" class="btn btn-primary is-hidden" href="#">
+                  Pay via UPI App
+                </a>
+                <button type="button" id="p-toggle-qr-btn" class="btn btn-dark-sm is-hidden">
+                  Show UPI QR
+                </button>
+                <button type="button" id="p-pay-cash-btn" class="btn btn-ghost-sm">
+                  Paying Cash
+                </button>
+              </div>
+
+              <div id="p-upi-qr-wrap" class="upi-qr-wrap is-hidden">
+                <div id="p-upi-qr-box" class="upi-qr-box" aria-label="Scannable UPI QR code"></div>
+                <span class="overlap-sub">Scan with GPay, PhonePe, Paytm, or BHIM</span>
+              </div>
+            </section>
+
             <!-- Quick Coordination Chat -->
             <section class="coordination-card" aria-label="Rider and driver coordination chat">
               <div class="quick-msg-bar" aria-label="Quick preset messages">
@@ -578,6 +622,19 @@
                     <strong id="d-trips-count">0</strong>
                   </div>
                 </div>
+              </div>
+
+              <div class="captain-upi-bar">
+                <label for="d-upi-input" class="sr-only">Captain UPI ID</label>
+                <input
+                  id="d-upi-input"
+                  type="text"
+                  placeholder="Your UPI ID (e.g., ramesh@okicici)"
+                  maxlength="64"
+                />
+                <button type="button" id="d-save-upi-btn" class="btn btn-primary btn-xs">
+                  Save UPI
+                </button>
               </div>
             </section>
 
@@ -734,6 +791,7 @@
   </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="/static/app.js?v=20261219c"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" crossorigin=""></script>
+  <script src="/static/app.js?v=20261219d"></script>
 </body>
 </html>
