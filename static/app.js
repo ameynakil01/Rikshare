@@ -598,27 +598,46 @@
     });
   }
 
-  async function geocodeNominatim(kind, query) {
+  async function geocodeNominatim(kind, query, btn = null) {
     const clean = query.trim();
     if (!clean) {
       showToast('Enter a place name to search.', 'error');
-      return;
+      return false;
     }
+    const prevText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '...';
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(clean)}`;
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
       if (!res.ok) throw new Error('Search unavailable');
       const results = await res.json();
       if (!results.length) {
-        showToast('No matching place found. Try tapping the map.', 'error');
-        return;
+        showToast('No matching place found. Try tapping the map or using a preset.', 'error');
+        return false;
       }
       const hit = results[0];
       const shortName = hit.display_name.split(',').slice(0, 2).join(', ');
       setPoint(kind, { label: shortName, lat: Number(hit.lat), lng: Number(hit.lon) }, true);
       showToast(`Pinned ${shortName}`, 'success');
+      return true;
     } catch {
-      showToast('Place search unavailable. Tap the map or use a preset.', 'error');
+      clearTimeout(timer);
+      showToast('Place search timed out or unavailable. Tap the map or pick a preset.', 'error');
+      return false;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
     }
   }
 
@@ -1061,11 +1080,22 @@
     };
   }
 
-  async function handleFindAutoShare() {
-    if (!state.pickup || !state.drop) {
-      showToast('Please select both Pickup and Drop points first.', 'error');
-      return;
+  async function ensurePointsResolved() {
+    if (!state.pickup && $('pickup-input').value.trim()) {
+      await geocodeNominatim('pickup', $('pickup-input').value, $('pickup-search-btn'));
     }
+    if (!state.drop && $('drop-input').value.trim()) {
+      await geocodeNominatim('drop', $('drop-input').value, $('drop-search-btn'));
+    }
+    if (!state.pickup || !state.drop) {
+      showToast('Please select both Pickup and Drop points (tap map, preset, or search).', 'error');
+      return false;
+    }
+    return true;
+  }
+
+  async function handleFindAutoShare() {
+    if (!(await ensurePointsResolved())) return;
 
     const btn = $('find-share-btn');
     btn.disabled = true;
@@ -1091,10 +1121,13 @@
   }
 
   async function handleRequestSoloDirect() {
-    if (!state.pickup || !state.drop) {
-      showToast('Please select both Pickup and Drop points first.', 'error');
-      return;
-    }
+    if (!(await ensurePointsResolved())) return;
+
+    const btn = $('request-solo-btn');
+    const prevText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Requesting Solo...';
+
     try {
       const payload = buildSearchPayload();
       const res = await apiFetch('/api/rides/create', {
@@ -1106,6 +1139,9 @@
       showToast('Solo ride requested (no bill splitting).');
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevText;
     }
   }
 
@@ -1747,97 +1783,150 @@
   // -------------------------------------------------------------------------
   // Event Wiring
   // -------------------------------------------------------------------------
+  function on(id, event, handler) {
+    const el = $(id);
+    if (el) el.addEventListener(event, handler);
+  }
+
   function bindEvents() {
-    $('role-passenger-btn').addEventListener('click', () => setAuthRole('passenger'));
-    $('role-driver-btn').addEventListener('click', () => setAuthRole('driver'));
+    on('role-passenger-btn', 'click', () => setAuthRole('passenger'));
+    on('role-driver-btn', 'click', () => setAuthRole('driver'));
 
-    $('tab-login').addEventListener('click', () => setAuthMode('login'));
-    $('tab-register').addEventListener('click', () => setAuthMode('register'));
+    on('tab-login', 'click', () => setAuthMode('login'));
+    on('tab-register', 'click', () => setAuthMode('register'));
 
-    $('login-form').addEventListener('submit', (e) => {
+    on('login-form', 'submit', (e) => {
       e.preventDefault();
       handleLogin($('login-identifier').value, $('login-password').value);
     });
-    $('register-form').addEventListener('submit', handleRegister);
+    on('register-form', 'submit', handleRegister);
 
-    $('logout-btn').addEventListener('click', handleLogout);
+    on('logout-btn', 'click', handleLogout);
 
     // Passenger map & booking
-    $('mode-pickup-btn').addEventListener('click', () => setTapMode('pickup'));
-    $('mode-drop-btn').addEventListener('click', () => setTapMode('drop'));
+    on('mode-pickup-btn', 'click', () => setTapMode('pickup'));
+    on('mode-drop-btn', 'click', () => setTapMode('drop'));
 
-    $('pickup-preset').addEventListener('change', (e) => {
+    on('pickup-preset', 'change', (e) => {
       const hit = PRESET_LANDMARKS.find((p) => p.id === e.target.value);
       if (hit) setPoint('pickup', hit, true);
     });
-    $('drop-preset').addEventListener('change', (e) => {
+    on('drop-preset', 'change', (e) => {
       const hit = PRESET_LANDMARKS.find((p) => p.id === e.target.value);
       if (hit) setPoint('drop', hit, true);
     });
 
-    $('pickup-search-btn').addEventListener('click', () =>
-      geocodeNominatim('pickup', $('pickup-input').value)
+    on('pickup-search-btn', 'click', () =>
+      geocodeNominatim('pickup', $('pickup-input').value, $('pickup-search-btn'))
     );
-    $('drop-search-btn').addEventListener('click', () =>
-      geocodeNominatim('drop', $('drop-input').value)
+    on('drop-search-btn', 'click', () =>
+      geocodeNominatim('drop', $('drop-input').value, $('drop-search-btn'))
     );
 
-    $('swap-points-btn').addEventListener('click', () => {
-      if (!state.pickup && !state.drop) return;
-      const oldPickup = state.pickup;
-      const oldDrop = state.drop;
-      if (oldDrop) setPoint('pickup', oldDrop);
-      if (oldPickup) setPoint('drop', oldPickup);
+    on('pickup-input', 'keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        geocodeNominatim('pickup', $('pickup-input').value, $('pickup-search-btn'));
+      }
+    });
+    on('drop-input', 'keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        geocodeNominatim('drop', $('drop-input').value, $('drop-search-btn'));
+      }
     });
 
-    $('apply-custom-coords-btn').addEventListener('click', () => {
+    on('swap-points-btn', 'click', () => {
+      if (!state.pickup || !state.drop) {
+        showToast('Select both Pickup and Drop points to swap.', 'error');
+        return;
+      }
+      const oldPickup = { ...state.pickup };
+      const oldDrop = { ...state.drop };
+      state.pickup = oldDrop;
+      state.drop = oldPickup;
+      $('pickup-input').value = oldDrop.label;
+      $('drop-input').value = oldPickup.label;
+      $('pickup-coords-text').textContent = `${oldDrop.lat.toFixed(5)}, ${oldDrop.lng.toFixed(5)}`;
+      $('drop-coords-text').textContent = `${oldPickup.lat.toFixed(5)}, ${oldPickup.lng.toFixed(5)}`;
+      if (state.pickupMarker) state.pickupMarker.setLatLng([oldDrop.lat, oldDrop.lng]);
+      if (state.dropMarker) state.dropMarker.setLatLng([oldPickup.lat, oldPickup.lng]);
+      $('pickup-preset').value = '';
+      $('drop-preset').value = '';
+      updatePassengerRouteAndEstimate();
+      showToast('Swapped Pickup & Drop points.');
+    });
+
+    on('apply-custom-coords-btn', 'click', () => {
       const pLat = parseFloat($('custom-pickup-lat').value);
       const pLng = parseFloat($('custom-pickup-lng').value);
       const dLat = parseFloat($('custom-drop-lat').value);
       const dLng = parseFloat($('custom-drop-lng').value);
+      let applied = false;
 
       if ([pLat, pLng].every(Number.isFinite)) {
         setPoint('pickup', {
           label: $('pickup-input').value.trim() || `Custom (${pLat.toFixed(4)}, ${pLng.toFixed(4)})`,
           lat: pLat,
           lng: pLng,
-        });
+        }, true);
+        applied = true;
       }
       if ([dLat, dLng].every(Number.isFinite)) {
         setPoint('drop', {
           label: $('drop-input').value.trim() || `Custom (${dLat.toFixed(4)}, ${dLng.toFixed(4)})`,
           lat: dLat,
           lng: dLng,
-        });
+        }, true);
+        applied = true;
+      }
+      if (!applied) {
+        showToast('Enter valid latitude and longitude values.', 'error');
+      } else {
+        showToast('Coordinates applied.', 'success');
       }
     });
 
     document.querySelectorAll('.seat-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.seatsRequested = Number(btn.dataset.seats);
+        const seats = Number(btn.dataset.seats) || 1;
+        state.seatsRequested = seats;
         document.querySelectorAll('.seat-btn').forEach((b) => {
-          b.classList.toggle('is-active', b === btn);
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', String(active));
         });
+        const noteEl = $('seats-selected-note');
+        if (noteEl) {
+          noteEl.textContent = `${seats} Seat${seats > 1 ? 's' : ''} Selected`;
+        }
+        if (state.pickup && state.drop) {
+          refreshPlannerOverlaps();
+        }
       });
     });
 
-    $('find-share-btn').addEventListener('click', handleFindAutoShare);
-    $('request-solo-btn').addEventListener('click', handleRequestSoloDirect);
+    on('find-share-btn', 'click', handleFindAutoShare);
+    on('request-solo-btn', 'click', handleRequestSoloDirect);
 
-    $('accept-match-btn').addEventListener('click', handleAcceptMatch);
-    $('decline-match-btn').addEventListener('click', handleDeclineMatch);
+    on('accept-match-btn', 'click', handleAcceptMatch);
+    on('decline-match-btn', 'click', handleDeclineMatch);
+    on('close-match-btn', 'click', closeMatchDialog);
+    on('match-dialog', 'click', (e) => {
+      if (e.target === $('match-dialog')) closeMatchDialog();
+    });
 
-    $('v-copy-phone-btn').addEventListener('click', () => {
+    on('v-copy-phone-btn', 'click', () => {
       if (state.currentRide && state.currentRide.driver) {
         copyText(state.currentRide.driver.driver_phone, 'Captain phone number copied!');
       }
     });
-    $('share-trip-btn').addEventListener('click', handleShareAutoInfo);
+    on('share-trip-btn', 'click', handleShareAutoInfo);
 
     document.querySelectorAll('.p-quick-chip').forEach((chip) => {
       chip.addEventListener('click', () => sendRideMessage(chip.dataset.msg, 'passenger'));
     });
-    $('p-chat-form').addEventListener('submit', (e) => {
+    on('p-chat-form', 'submit', (e) => {
       e.preventDefault();
       const input = $('p-chat-input');
       const val = input.value;
@@ -1845,31 +1934,31 @@
       sendRideMessage(val, 'passenger');
     });
 
-    $('p-settle-btn').addEventListener('click', handlePassengerSettleFallback);
-    $('p-cancel-btn').addEventListener('click', handlePassengerCancel);
+    on('p-settle-btn', 'click', handlePassengerSettleFallback);
+    on('p-cancel-btn', 'click', handlePassengerCancel);
 
     // Driver Captain dashboard
-    $('driver-duty-btn').addEventListener('click', handleToggleDriverDuty);
+    on('driver-duty-btn', 'click', handleToggleDriverDuty);
     document.querySelectorAll('.d-quick-chip').forEach((chip) => {
       chip.addEventListener('click', () => sendRideMessage(chip.dataset.msg, 'driver'));
     });
-    $('d-chat-form').addEventListener('submit', (e) => {
+    on('d-chat-form', 'submit', (e) => {
       e.preventDefault();
       const input = $('d-chat-input');
       const val = input.value;
       input.value = '';
       sendRideMessage(val, 'driver');
     });
-    $('d-start-trip-btn').addEventListener('click', handleDriverStartTrip);
-    $('d-complete-trip-btn').addEventListener('click', handleDriverCompleteTrip);
+    on('d-start-trip-btn', 'click', handleDriverStartTrip);
+    on('d-complete-trip-btn', 'click', handleDriverCompleteTrip);
 
     // History modal
-    $('open-history-btn').addEventListener('click', openHistoryModal);
-    $('close-history-btn').addEventListener('click', () => {
+    on('open-history-btn', 'click', openHistoryModal);
+    on('close-history-btn', 'click', () => {
       const dialog = $('history-dialog');
-      if (dialog.open) dialog.close();
+      if (dialog && dialog.open) dialog.close();
     });
-    $('history-dialog').addEventListener('click', (e) => {
+    on('history-dialog', 'click', (e) => {
       if (e.target === $('history-dialog')) $('history-dialog').close();
     });
   }

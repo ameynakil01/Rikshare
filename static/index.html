@@ -16,7 +16,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261219b" />
 </head>
 <body>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
@@ -348,10 +348,13 @@
 
             <div class="estimator-row">
               <div class="seat-selector-box">
-                <span class="box-label">Seats Needed (Max 3)</span>
+                <div class="seat-label-row">
+                  <span class="box-label">Seats Needed (Max 3)</span>
+                  <span id="seats-selected-note" class="seat-selected-badge">1 Seat Selected</span>
+                </div>
                 <div class="seat-toggle" role="group" aria-label="Seats needed">
-                  <button type="button" class="seat-btn is-active" data-seats="1">1 Seat</button>
-                  <button type="button" class="seat-btn" data-seats="2">2 Seats</button>
+                  <button type="button" class="seat-btn is-active" data-seats="1" aria-pressed="true">1 Seat</button>
+                  <button type="button" class="seat-btn" data-seats="2" aria-pressed="false">2 Seats</button>
                 </div>
               </div>
 
@@ -640,7 +643,10 @@
           <span class="match-eyebrow">Live Geo-Spatial Pool</span>
           <h2 id="match-dialog-title">Same Route Match Found!</h2>
         </div>
-        <span id="match-overlap-badge" class="savings-pill">92% Overlap</span>
+        <div class="match-header-right">
+          <span id="match-overlap-badge" class="savings-pill">92% Overlap</span>
+          <button type="button" id="close-match-btn" class="btn-icon-close" aria-label="Close match dialog">✕</button>
+        </div>
       </header>
 
       <div class="modal-body">
@@ -719,6 +725,6 @@
   </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261219b"></script>
 </body>
 </html>

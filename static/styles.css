@@ -118,6 +118,7 @@ body {
   padding: 11px 16px;
   cursor: pointer;
   text-decoration: none;
+  touch-action: manipulation;
   transition: background-color 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
 }
 
@@ -643,7 +644,7 @@ select:focus {
 }
 
 .leaflet-bottom.leaflet-right {
-  bottom: 20px;
+  bottom: 26px;
   right: 10px;
 }
 
@@ -945,6 +946,28 @@ select:focus {
   margin-bottom: 5px;
 }
 
+.seat-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.seat-label-row .box-label {
+  margin-bottom: 0;
+}
+
+.seat-selected-badge {
+  background-color: #FFFBEB;
+  color: var(--ink-black);
+  border: 1px solid var(--brand-yellow);
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
 .seat-toggle {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -952,20 +975,34 @@ select:focus {
 }
 
 .seat-btn {
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-subtle);
+  border: 2px solid var(--border-subtle);
   background-color: var(--canvas-bg);
+  color: var(--ink-charcoal);
   font-family: inherit;
   font-weight: 700;
   font-size: 0.875rem;
   cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.seat-btn:hover {
+  border-color: var(--ink-charcoal);
 }
 
 .seat-btn.is-active {
   background-color: var(--ink-black);
   color: var(--brand-yellow);
   border-color: var(--ink-black);
+  box-shadow: 0 2px 8px rgba(17, 17, 17, 0.18);
+}
+
+.match-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .fare-estimator-box {
