@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#FFCA20" />
+  <title>RikShare – Geo-Spatial Auto-Pooling &amp; Dynamic Fare-Splitting Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- =========================================================
+       UNIFIED AUTH GATE WITH ROLE SWITCHER
+       ========================================================= -->
+  <main id="auth-screen" class="auth-screen">
+    <section class="auth-card" aria-labelledby="auth-brand-title">
+      <header class="auth-hero">
+        <div class="brand-mark">
+          <span class="brand-icon" aria-hidden="true">🛺</span>
+          <div>
+            <h1 id="auth-brand-title" class="brand-name">RikShare</h1>
+            <p class="brand-tagline">Geo-Spatial Auto-Pooling &amp; Dynamic Fare-Splitting Engine</p>
+          </div>
+        </div>
+        <div class="hero-pills">
+          <span class="hero-pill">Peer-to-Peer Pooling</span>
+          <span class="hero-pill">Captain Dispatch</span>
+          <span class="hero-pill">Live Fair Split</span>
+        </div>
+      </header>
+
+      <div class="auth-body">
+        <!-- Role Switcher -->
+        <div class="role-switcher" role="group" aria-label="Account role">
+          <button type="button" id="role-passenger-btn" class="role-btn is-active" data-role="passenger">
+            Passenger
+          </button>
+          <button type="button" id="role-driver-btn" class="role-btn" data-role="driver">
+            Auto Driver (Captain)
+          </button>
+        </div>
+
+        <!-- Login vs Create Account Tabs -->
+        <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+          <button
+            type="button"
+            id="tab-login"
+            class="auth-tab is-active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="login-form"
+          >
+            Login
+          </button>
+          <button
+            type="button"
+            id="tab-register"
+            class="auth-tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="register-form"
+          >
+            Create Account
+          </button>
+        </div>
+
+        <p id="auth-error" class="form-alert is-hidden" role="alert"></p>
+
+        <!-- Login Form -->
+        <form id="login-form" class="auth-form" autocomplete="on">
+          <div class="field-group">
+            <label for="login-identifier">Phone Number or Email</label>
+            <input
+              id="login-identifier"
+              name="identifier"
+              type="text"
+              placeholder="e.g., 9876543210 or you@rikshare.in"
+              autocomplete="username"
+              required
+            />
+          </div>
+          <div class="field-group">
+            <label for="login-password">Password</label>
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              placeholder="Enter your password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">
+            Sign In to RikShare
+          </button>
+        </form>
+
+        <!-- Sign Up Form (Adapts to Passenger vs Auto Driver) -->
+        <form id="register-form" class="auth-form is-hidden" autocomplete="on">
+          <div class="field-group">
+            <label for="reg-name" id="reg-name-label">Full Name</label>
+            <input
+              id="reg-name"
+              name="full_name"
+              type="text"
+              placeholder="e.g., Rohan Deshmukh"
+              autocomplete="name"
+              minlength="2"
+              required
+            />
+          </div>
+          <div class="field-group">
+            <label for="reg-identifier">Phone Number or Email</label>
+            <input
+              id="reg-identifier"
+              name="identifier"
+              type="text"
+              placeholder="e.g., 9876543210 or rohan@example.com"
+              autocomplete="username"
+              required
+            />
+          </div>
+          <div class="field-group">
+            <label for="reg-password">Password</label>
+            <input
+              id="reg-password"
+              name="password"
+              type="password"
+              placeholder="Minimum 4 characters"
+              autocomplete="new-password"
+              minlength="4"
+              required
+            />
+          </div>
+
+          <!-- Passenger-only field -->
+          <div id="passenger-signup-fields" class="role-fields">
+            <div class="field-group">
+              <label for="reg-badge">Commuter Tag</label>
+              <select id="reg-badge" name="commuter_badge">
+                <option value="Student">Student</option>
+                <option value="Daily Commuter" selected>Daily Commuter</option>
+                <option value="Tech Park Commuter">Tech Park Commuter</option>
+                <option value="Metro Connector">Metro Connector</option>
+                <option value="Evening Rider">Evening Rider</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Auto Driver-only vehicle & license fields -->
+          <div id="driver-signup-fields" class="role-fields is-hidden">
+            <div class="field-group">
+              <label for="reg-vehicle-number">Auto Registration / Number Plate</label>
+              <input
+                id="reg-vehicle-number"
+                name="vehicle_number"
+                type="text"
+                class="input-uppercase"
+                placeholder="e.g., MH-09 DK 4512"
+                maxlength="20"
+              />
+            </div>
+            <div class="field-group">
+              <label for="reg-vehicle-model">Auto Model &amp; Fuel Type</label>
+              <select id="reg-vehicle-model" name="vehicle_model">
+                <option value="Bajaj RE CNG">Bajaj RE CNG</option>
+                <option value="Piaggio Ape LPG/CNG">Piaggio Ape LPG/CNG</option>
+                <option value="TVS King">TVS King</option>
+                <option value="Electric Auto (E-Rickshaw)">Electric Auto (E-Rickshaw)</option>
+              </select>
+            </div>
+            <div class="driver-two-col">
+              <div class="field-group">
+                <label for="reg-license-number">Driving License / Badge ID</label>
+                <input
+                  id="reg-license-number"
+                  name="license_number"
+                  type="text"
+                  class="input-uppercase"
+                  placeholder="MH09-20230014582"
+                  maxlength="32"
+                />
+              </div>
+              <div class="field-group">
+                <label for="reg-seat-capacity">Seat Capacity</label>
+                <input
+                  id="reg-seat-capacity"
+                  name="seat_capacity"
+                  type="number"
+                  min="1"
+                  max="6"
+                  value="3"
+                />
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" id="register-submit-btn" class="btn btn-primary btn-block">
+            Create Account &amp; Continue
+          </button>
+        </form>
+
+        <!-- 1-Click Demo Captain Login (Pre-seeded in SQLite) -->
+        <div class="demo-section">
+          <div class="divider-label"><span>Quick Captain Demo Login</span></div>
+          <div class="demo-grid">
+            <button type="button" id="demo-driver-btn" class="btn btn-captain-outline demo-full">
+              <span class="demo-title">Demo Auto Driver (Captain)</span>
+              <span class="demo-sub">Ramesh Pawar · MH-09 DK 4512 · Bajaj RE CNG</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================
+       MAIN APP SHELL (Post-Login: Passenger or Driver)
+       ========================================================= -->
+  <div id="app-shell" class="app-shell is-hidden">
+    <header class="top-navbar">
+      <div class="nav-brand">
+        <span class="nav-logo-badge" aria-hidden="true">🛺</span>
+        <div class="nav-brand-text">
+          <span class="nav-title">RikShare</span>
+          <span class="nav-subtitle">Geo-Spatial Auto-Pooling &amp; Dynamic Fare-Splitting Engine</span>
+        </div>
+      </div>
+
+      <div class="nav-actions">
+        <div class="user-pill" aria-label="Logged in account">
+          <span id="nav-user-name" class="user-name">User</span>
+          <span id="nav-user-badge" class="commuter-tag">Passenger</span>
+        </div>
+        <button type="button" id="open-history-btn" class="btn btn-nav-savings">
+          <span id="nav-history-label">My Rides &amp; Savings</span>
+          <span id="nav-metric-pill" class="savings-mini-pill">₹0</span>
+        </button>
+        <button type="button" id="logout-btn" class="btn btn-danger-sm">
+          Logout
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Shared Interactive Leaflet Map -->
+      <section class="map-panel" aria-label="Interactive route map">
+        <div id="map" class="leaflet-container-box"></div>
+
+        <div class="map-overlay-bar">
+          <div id="passenger-map-controls" class="pin-mode-switch" role="group" aria-label="Map tap mode">
+            <button type="button" id="mode-pickup-btn" class="mode-btn is-pickup is-active">
+              <span class="pin-dot pin-dot-pickup" aria-hidden="true"></span>
+              Tap Pickup
+            </button>
+            <button type="button" id="mode-drop-btn" class="mode-btn is-drop">
+              <span class="pin-dot pin-dot-drop" aria-hidden="true"></span>
+              Tap Drop
+            </button>
+          </div>
+          <span id="route-source-badge" class="route-source-pill">Tap map or pick preset</span>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           RIGHT/BOTTOM PANEL: PASSENGER vs CAPTAIN DASHBOARD
+           ===================================================== -->
+      <section class="bottom-sheet" aria-label="Ride controls">
+        <div class="sheet-handle" aria-hidden="true"></div>
+
+        <!-- ===================================================
+             PASSENGER WORKFLOW
+             =================================================== -->
+        <div id="passenger-workspace" class="role-workspace is-hidden">
+          <!-- VIEW P1: Plan & Search Ride -->
+          <div id="planner-view" class="sheet-view">
+            <div class="sheet-header">
+              <div>
+                <h2>Book or Pool an Auto</h2>
+                <p class="muted-text">Match riders within 800m along your corridor or request a solo auto</p>
+              </div>
+              <button type="button" id="swap-points-btn" class="btn btn-ghost-sm" title="Swap pickup and drop">
+                ⇅ Swap
+              </button>
+            </div>
+
+            <div class="location-stack">
+              <div class="loc-card">
+                <div class="loc-card-top">
+                  <label for="pickup-input" class="loc-label">
+                    <span class="pin-dot pin-dot-pickup" aria-hidden="true"></span>
+                    Pickup Point
+                  </label>
+                  <select id="pickup-preset" class="preset-select" aria-label="Pickup preset landmarks">
+                    <option value="">Quick Presets...</option>
+                  </select>
+                </div>
+                <div class="search-row">
+                  <input id="pickup-input" type="text" placeholder="Search landmark or tap map..." />
+                  <button type="button" id="pickup-search-btn" class="btn btn-dark-sm">Search</button>
+                </div>
+                <div id="pickup-coords-text" class="coords-caption">Not selected</div>
+              </div>
+
+              <div class="loc-card">
+                <div class="loc-card-top">
+                  <label for="drop-input" class="loc-label">
+                    <span class="pin-dot pin-dot-drop" aria-hidden="true"></span>
+                    Drop Point
+                  </label>
+                  <select id="drop-preset" class="preset-select" aria-label="Drop preset landmarks">
+                    <option value="">Quick Presets...</option>
+                  </select>
+                </div>
+                <div class="search-row">
+                  <input id="drop-input" type="text" placeholder="Search destination or tap map..." />
+                  <button type="button" id="drop-search-btn" class="btn btn-dark-sm">Search</button>
+                </div>
+                <div id="drop-coords-text" class="coords-caption">Not selected</div>
+              </div>
+            </div>
+
+            <details class="custom-coords-details">
+              <summary>Enter exact custom Latitude / Longitude</summary>
+              <div class="custom-coords-grid">
+                <div class="field-group">
+                  <label for="custom-pickup-lat">Pickup Lat</label>
+                  <input id="custom-pickup-lat" type="number" step="0.0001" placeholder="18.5229" />
+                </div>
+                <div class="field-group">
+                  <label for="custom-pickup-lng">Pickup Lng</label>
+                  <input id="custom-pickup-lng" type="number" step="0.0001" placeholder="73.8414" />
+                </div>
+                <div class="field-group">
+                  <label for="custom-drop-lat">Drop Lat</label>
+                  <input id="custom-drop-lat" type="number" step="0.0001" placeholder="18.5289" />
+                </div>
+                <div class="field-group">
+                  <label for="custom-drop-lng">Drop Lng</label>
+                  <input id="custom-drop-lng" type="number" step="0.0001" placeholder="73.8744" />
+                </div>
+                <button type="button" id="apply-custom-coords-btn" class="btn btn-dark-sm custom-apply-btn">
+                  Apply Coordinates
+                </button>
+              </div>
+            </details>
+
+            <div class="estimator-row">
+              <div class="seat-selector-box">
+                <span class="box-label">Seats Needed (Max 3)</span>
+                <div class="seat-toggle" role="group" aria-label="Seats needed">
+                  <button type="button" class="seat-btn is-active" data-seats="1">1 Seat</button>
+                  <button type="button" class="seat-btn" data-seats="2">2 Seats</button>
+                </div>
+              </div>
+
+              <div class="fare-estimator-box">
+                <div class="fare-metric">
+                  <span class="box-label">Distance</span>
+                  <strong id="est-distance-val" class="metric-val">-- km</strong>
+                </div>
+                <div class="fare-metric">
+                  <span class="box-label">Solo Fare</span>
+                  <strong id="est-solo-fare" class="metric-val solo-strike">₹--</strong>
+                </div>
+                <div class="fare-metric">
+                  <span class="box-label">Pool Est. (2 Riders)</span>
+                  <div class="split-with-pill">
+                    <strong id="est-split-fare" class="metric-val fare-highlight">₹--</strong>
+                    <span id="est-savings-pill" class="savings-pill is-hidden">Save ₹0</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="planner-cta-grid">
+              <button type="button" id="find-share-btn" class="btn btn-primary btn-block btn-lg">
+                Find Auto Share
+              </button>
+              <button type="button" id="request-solo-btn" class="btn btn-ghost btn-block">
+                Request Auto Solo
+              </button>
+            </div>
+          </div>
+
+          <!-- VIEW P2: Active Ride Room (Searching / Waiting Driver / Driver Assigned / In Progress) -->
+          <div id="passenger-ride-view" class="sheet-view is-hidden">
+            <div class="active-header">
+              <div>
+                <span id="p-trip-status-badge" class="status-badge status-searching">Searching Pool</span>
+                <h2 id="p-room-title">Finding Co-Riders &amp; Auto</h2>
+              </div>
+              <div class="capacity-pill" aria-label="Auto seat capacity">
+                <span id="p-capacity-icons" class="capacity-icons" aria-hidden="true"></span>
+                <strong id="p-capacity-text">1/3 Seats Filled</strong>
+              </div>
+            </div>
+
+            <!-- Yellow-and-Black Auto Verification Card (when Driver Assigned) OR Dispatching Card -->
+            <div id="p-dispatching-card" class="searching-card">
+              <div class="pulse-ring" aria-hidden="true">🛺</div>
+              <div class="searching-info">
+                <h3 id="p-dispatch-headline">Broadcasting to nearby Auto Captains...</h3>
+                <p id="p-dispatch-route" class="muted-text"></p>
+                <p class="poll-note">Auto-refreshing every 3s for co-riders &amp; captain acceptance</p>
+              </div>
+            </div>
+
+            <section id="auto-verification-card" class="auto-verify-card is-hidden" aria-label="Assigned auto-rickshaw verification">
+              <div class="verify-top">
+                <div class="verify-title-group">
+                  <span class="verify-kicker">VERIFIED RIKSHAW ASSIGNED</span>
+                  <strong id="v-trip-stage" class="verify-stage">Driver Arriving</strong>
+                </div>
+                <!-- Realistic Indian Yellow Commercial Number Plate -->
+                <div class="indian-plate" aria-label="Auto registration plate">
+                  <span class="plate-ind">IND</span>
+                  <span id="v-plate-number" class="plate-text">MH-09 DK 4512</span>
+                </div>
+              </div>
+
+              <div class="verify-details">
+                <div class="verify-captain-row">
+                  <div>
+                    <div class="captain-name-line">
+                      <strong id="v-driver-name">Captain</strong>
+                      <span id="v-license-badge" class="license-pill">Verified ID</span>
+                    </div>
+                    <div id="v-vehicle-model" class="verify-sub">Bajaj RE CNG • 3 Seater</div>
+                  </div>
+                  <div class="verify-contact-actions">
+                    <a id="v-call-link" class="btn btn-primary btn-xs" href="tel:">Call</a>
+                    <button type="button" id="v-copy-phone-btn" class="btn btn-dark-xs">Copy No.</button>
+                  </div>
+                </div>
+
+                <div class="verify-footer">
+                  <span id="v-driver-phone" class="verify-phone"></span>
+                  <button type="button" id="share-trip-btn" class="btn btn-yellow-outline-xs">
+                    Share Auto &amp; Trip Info
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Dynamic Proportional Fare Breakdown -->
+            <section class="fare-breakdown-card" aria-label="Dynamic proportional fare breakdown">
+              <div class="breakdown-top">
+                <div>
+                  <span class="box-label">Total Auto Fare</span>
+                  <strong id="p-total-fare" class="big-fare">₹0</strong>
+                </div>
+                <div class="formula-chip">
+                  Share = Total × (Your km ÷ Sum km)
+                </div>
+              </div>
+              <div id="p-riders-list" class="riders-list"></div>
+            </section>
+
+            <!-- Quick Coordination Chat -->
+            <section class="coordination-card" aria-label="Rider and driver coordination chat">
+              <div class="quick-msg-bar" aria-label="Quick preset messages">
+                <button type="button" class="quick-chip p-quick-chip" data-msg="I'm at the main gate">I'm at the main gate</button>
+                <button type="button" class="quick-chip p-quick-chip" data-msg="Wearing a black hoodie">Wearing a black hoodie</button>
+                <button type="button" class="quick-chip p-quick-chip" data-msg="Where is the auto?">Where is the auto?</button>
+              </div>
+              <div id="p-chat-box" class="chat-box" aria-live="polite"></div>
+              <form id="p-chat-form" class="chat-input-row">
+                <label for="p-chat-input" class="sr-only">Send message</label>
+                <input id="p-chat-input" type="text" placeholder="Message co-rider or captain..." maxlength="280" required />
+                <button type="submit" class="btn btn-dark-sm">Send</button>
+              </form>
+            </section>
+
+            <div class="room-actions">
+              <button type="button" id="p-settle-btn" class="btn btn-ghost btn-block">
+                Settle &amp; Complete (No Driver)
+              </button>
+              <button type="button" id="p-cancel-btn" class="btn btn-danger-outline btn-block">
+                Cancel / Leave Ride
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===================================================
+             AUTO DRIVER (CAPTAIN) DASHBOARD
+             =================================================== -->
+        <div id="driver-workspace" class="role-workspace is-hidden">
+          <div class="sheet-view">
+            <!-- Captain & Rickshaw Dark Header Card -->
+            <section class="captain-header-card" aria-label="Captain and vehicle status">
+              <div class="captain-top-row">
+                <div>
+                  <span class="captain-kicker">CAPTAIN DASHBOARD</span>
+                  <h2 id="d-captain-name">Captain</h2>
+                  <div class="captain-meta-row">
+                    <span id="d-vehicle-model" class="captain-sub">Bajaj RE CNG</span>
+                    <span id="d-license-badge" class="license-pill">MH09-...</span>
+                  </div>
+                </div>
+                <div class="indian-plate indian-plate-sm" aria-label="Registered auto plate">
+                  <span class="plate-ind">IND</span>
+                  <span id="d-plate-number" class="plate-text">MH-09 DK 4512</span>
+                </div>
+              </div>
+
+              <div class="duty-bar">
+                <button type="button" id="driver-duty-btn" class="btn duty-toggle-btn is-online">
+                  <span class="duty-dot" aria-hidden="true"></span>
+                  <span id="driver-duty-label">ON DUTY · ONLINE</span>
+                </button>
+                <div class="captain-stats">
+                  <div class="c-stat">
+                    <span>Earnings</span>
+                    <strong id="d-total-earnings">₹0</strong>
+                  </div>
+                  <div class="c-stat">
+                    <span>Trips</span>
+                    <strong id="d-trips-count">0</strong>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Driver View A: Live Incoming Requests Feed -->
+            <div id="driver-feed-view" class="driver-subview">
+              <div class="feed-header">
+                <h3>Live Incoming Ride Requests</h3>
+                <span id="driver-poll-badge" class="poll-pill">Polling 3s</span>
+              </div>
+              <div id="driver-requests-list" class="requests-feed"></div>
+            </div>
+
+            <!-- Driver View B: Active Driver Trip Control Panel -->
+            <div id="driver-active-view" class="driver-subview is-hidden">
+              <div class="active-header">
+                <div>
+                  <span id="d-trip-status-badge" class="status-badge status-active">Driver Assigned</span>
+                  <h2>Active Auto Dispatch</h2>
+                </div>
+                <div class="capacity-pill">
+                  <strong id="d-occupancy-text">2/3 Seats</strong>
+                </div>
+              </div>
+
+              <section class="fare-breakdown-card" aria-label="Passengers and fare payout">
+                <div class="breakdown-top">
+                  <div>
+                    <span class="box-label">Total Auto Payout</span>
+                    <strong id="d-total-fare" class="big-fare">₹0</strong>
+                  </div>
+                  <div id="d-route-summary" class="formula-chip">Route</div>
+                </div>
+                <div id="d-riders-list" class="riders-list"></div>
+              </section>
+
+              <section class="coordination-card" aria-label="Captain quick chat">
+                <div class="quick-msg-bar">
+                  <button type="button" class="quick-chip d-quick-chip" data-msg="Reached pickup spot">Reached pickup spot</button>
+                  <button type="button" class="quick-chip d-quick-chip" data-msg="Yellow-black auto near gate">Yellow-black auto near gate</button>
+                  <button type="button" class="quick-chip d-quick-chip" data-msg="Please come to main road">Please come to main road</button>
+                </div>
+                <div id="d-chat-box" class="chat-box" aria-live="polite"></div>
+                <form id="d-chat-form" class="chat-input-row">
+                  <label for="d-chat-input" class="sr-only">Message passengers</label>
+                  <input id="d-chat-input" type="text" placeholder="Message passengers..." maxlength="280" required />
+                  <button type="submit" class="btn btn-dark-sm">Send</button>
+                </form>
+              </section>
+
+              <div class="driver-trip-actions">
+                <button type="button" id="d-start-trip-btn" class="btn btn-primary btn-block btn-lg">
+                  Start Trip
+                </button>
+                <button type="button" id="d-complete-trip-btn" class="btn btn-success btn-block btn-lg is-hidden">
+                  Complete Trip &amp; Collect Fare
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       MODAL: SAME ROUTE MATCH FOUND
+       ========================================================= -->
+  <dialog id="match-dialog" class="modal-dialog" aria-labelledby="match-dialog-title">
+    <div class="modal-card">
+      <header class="modal-header modal-header-dark">
+        <div>
+          <span class="match-eyebrow">Live Geo-Spatial Pool</span>
+          <h2 id="match-dialog-title">Same Route Match Found!</h2>
+        </div>
+        <span id="match-overlap-badge" class="savings-pill">92% Overlap</span>
+      </header>
+
+      <div class="modal-body">
+        <div class="match-rider-card">
+          <div class="avatar-circle" id="match-host-avatar" aria-hidden="true">A</div>
+          <div>
+            <h3 id="match-host-name">Co-Rider</h3>
+            <span id="match-host-badge" class="commuter-tag">Student</span>
+          </div>
+          <span id="match-seats-info" class="seats-tag">1/3 Occupied</span>
+        </div>
+
+        <div class="match-route-details">
+          <p><strong>Host Route:</strong> <span id="match-host-route"></span></p>
+          <p><strong>Proximity:</strong> <span id="match-reason-text"></span></p>
+        </div>
+
+        <div class="match-fare-compare">
+          <div class="compare-col">
+            <span class="box-label">Solo Auto Fare</span>
+            <strong id="match-solo-fare" class="solo-strike">₹90</strong>
+          </div>
+          <div class="compare-col compare-highlight">
+            <span class="box-label">Your Split Fare</span>
+            <strong id="match-split-fare" class="fare-highlight">₹45</strong>
+          </div>
+          <div class="compare-col">
+            <span class="box-label">You Save</span>
+            <span id="match-save-pill" class="savings-pill">Save ₹45</span>
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-footer">
+        <button type="button" id="accept-match-btn" class="btn btn-primary btn-block">
+          Accept &amp; Share
+        </button>
+        <button type="button" id="decline-match-btn" class="btn btn-ghost btn-block">
+          Request Auto Solo
+        </button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- =========================================================
+       MODAL: RIDES & SAVINGS / EARNINGS HISTORY
+       ========================================================= -->
+  <dialog id="history-dialog" class="modal-dialog" aria-labelledby="history-dialog-title">
+    <div class="modal-card modal-card-wide">
+      <header class="modal-header modal-header-dark">
+        <div>
+          <h2 id="history-dialog-title">My Rides &amp; Savings</h2>
+          <p id="history-user-subtitle" class="muted-light">Profile Summary</p>
+        </div>
+        <button type="button" id="close-history-btn" class="btn-icon-close" aria-label="Close modal">
+          ✕
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <div class="history-summary-grid">
+          <div class="summary-stat">
+            <span id="history-stat1-label" class="box-label">Rides Shared</span>
+            <strong id="history-stat1-val" class="big-fare">0</strong>
+          </div>
+          <div class="summary-stat summary-stat-green">
+            <span id="history-stat2-label" class="box-label">Total Money Saved</span>
+            <strong id="history-stat2-val" class="big-fare">₹0</strong>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Completed Trips</h3>
+        <div id="history-list" class="history-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
