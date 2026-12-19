@@ -236,10 +236,32 @@ def init_db() -> None:
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS split_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ride_id INTEGER NOT NULL,
+                requester_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                seats_requested INTEGER NOT NULL DEFAULT 1,
+                pickup_label TEXT NOT NULL,
+                pickup_lat REAL NOT NULL,
+                pickup_lng REAL NOT NULL,
+                drop_label TEXT NOT NULL,
+                drop_lat REAL NOT NULL,
+                drop_lng REAL NOT NULL,
+                distance_km REAL NOT NULL,
+                solo_fare INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                responded_at TEXT,
+                FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE,
+                FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_rides_status ON rides(status);
             CREATE INDEX IF NOT EXISTS idx_rides_driver ON rides(driver_id);
             CREATE INDEX IF NOT EXISTS idx_ride_riders_ride ON ride_riders(ride_id);
             CREATE INDEX IF NOT EXISTS idx_messages_ride ON messages(ride_id);
+            CREATE INDEX IF NOT EXISTS idx_split_req_ride ON split_requests(ride_id, status);
+            CREATE INDEX IF NOT EXISTS idx_split_req_user ON split_requests(requester_id, status);
             """
         )
 
@@ -352,6 +374,10 @@ class DutyToggleRequest(BaseModel):
 
 class MessageRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=280)
+
+
+class SplitRespondRequest(BaseModel):
+    action: Literal["accept", "decline"]
 
 
 # ---------------------------------------------------------------------------
@@ -609,6 +635,46 @@ def build_ride_payload(conn: sqlite3.Connection, ride_id: int) -> dict:
     ).fetchall()
 
     total_rider_distance = sum(r["distance_km"] for r in riders) or 1.0
+    existing_distances = [r["distance_km"] for r in riders]
+
+    pending_reqs_rows = conn.execute(
+        """
+        SELECT sr.*, u.full_name AS requester_name, u.commuter_badge AS requester_badge
+        FROM split_requests sr
+        JOIN users u ON u.id = sr.requester_id
+        WHERE sr.ride_id = ? AND sr.status = 'pending'
+        ORDER BY sr.id ASC
+        """,
+        (ride_id,),
+    ).fetchall()
+
+    pending_split_requests = []
+    for sr in pending_reqs_rows:
+        all_dists = existing_distances + [sr["distance_km"]]
+        combined_fare = calculate_auto_fare(max(all_dists))
+        shares = allocate_proportional_shares(combined_fare, all_dists)
+        pending_split_requests.append(
+            {
+                "id": sr["id"],
+                "ride_id": sr["ride_id"],
+                "requester_id": sr["requester_id"],
+                "requester_name": sr["requester_name"],
+                "requester_badge": sr["requester_badge"],
+                "seats_requested": sr["seats_requested"],
+                "pickup_label": sr["pickup_label"],
+                "pickup_lat": sr["pickup_lat"],
+                "pickup_lng": sr["pickup_lng"],
+                "drop_label": sr["drop_label"],
+                "drop_lat": sr["drop_lat"],
+                "drop_lng": sr["drop_lng"],
+                "distance_km": sr["distance_km"],
+                "solo_fare": sr["solo_fare"],
+                "projected_host_fare": shares[0] if shares else ride["total_fare"],
+                "projected_requester_fare": shares[-1] if shares else sr["solo_fare"],
+                "projected_total_fare": combined_fare,
+                "created_at": sr["created_at"],
+            }
+        )
 
     driver_card = None
     if ride["driver_id"]:
@@ -665,6 +731,7 @@ def build_ride_payload(conn: sqlite3.Connection, ride_id: int) -> dict:
             for r in riders
         ],
         "messages": [dict(m) for m in messages],
+        "pending_split_requests": pending_split_requests,
     }
 
 
@@ -950,6 +1017,24 @@ def logout(current_user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 # Passenger Ride Matching, Pooling & Fare-Splitting Endpoints
 # ---------------------------------------------------------------------------
+def fetch_outgoing_split_requests(conn: sqlite3.Connection, user_id: int) -> list[dict]:
+    """Return passenger's active pending or recently resolved outgoing split requests."""
+    rows = conn.execute(
+        """
+        SELECT sr.*, r.pickup_label AS host_pickup_label, r.drop_label AS host_drop_label,
+               u.full_name AS host_name, u.commuter_badge AS host_badge
+        FROM split_requests sr
+        JOIN rides r ON r.id = sr.ride_id
+        JOIN users u ON u.id = r.creator_id
+        WHERE sr.requester_id = ? AND sr.status = 'pending'
+          AND r.status IN ('searching_pool', 'waiting_driver', 'driver_assigned')
+        ORDER BY sr.id DESC
+        """,
+        (user_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 @app.get("/api/rides/current")
 def get_current_ride(current_user: dict = Depends(get_current_user)):
     """Return active/open ride for the logged-in passenger or driver."""
@@ -963,23 +1048,373 @@ def get_current_ride(current_user: dict = Depends(get_current_user)):
                 """,
                 (current_user["id"],),
             ).fetchone()
-        else:
-            row = conn.execute(
-                """
-                SELECT r.id
-                FROM ride_riders rr
-                JOIN rides r ON r.id = rr.ride_id
-                WHERE rr.user_id = ?
-                  AND r.status IN ('searching_pool', 'waiting_driver', 'driver_assigned', 'in_progress')
-                ORDER BY r.id DESC
-                LIMIT 1
-                """,
-                (current_user["id"],),
-            ).fetchone()
+            return {
+                "ride": build_ride_payload(conn, row["id"]) if row else None,
+                "outgoing_requests": [],
+            }
 
-        if not row:
-            return {"ride": None}
-        return {"ride": build_ride_payload(conn, row["id"])}
+        row = conn.execute(
+            """
+            SELECT r.id
+            FROM ride_riders rr
+            JOIN rides r ON r.id = rr.ride_id
+            WHERE rr.user_id = ?
+              AND r.status IN ('searching_pool', 'waiting_driver', 'driver_assigned', 'in_progress')
+            ORDER BY r.id DESC
+            LIMIT 1
+            """,
+            (current_user["id"],),
+        ).fetchone()
+
+        return {
+            "ride": build_ride_payload(conn, row["id"]) if row else None,
+            "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"]),
+        }
+
+
+@app.post("/api/rides/overlapping")
+def list_overlapping_rides(
+    payload: RideSearchRequest, current_user: dict = Depends(require_passenger)
+):
+    """Return all nearby/overlapping open pool rides so passengers can see who is going where."""
+    dist_km = resolve_trip_distance_km(
+        payload.pickup, payload.drop, payload.route_distance_km
+    )
+    solo_fare = calculate_auto_fare(dist_km)
+
+    with get_db() as conn:
+        open_rides = conn.execute(
+            """
+            SELECT r.*, u.full_name AS host_name, u.commuter_badge AS host_badge
+            FROM rides r
+            JOIN users u ON u.id = r.creator_id
+            WHERE r.status IN ('searching_pool', 'waiting_driver', 'driver_assigned')
+              AND r.is_solo = 0
+              AND (r.max_seats - r.seats_occupied) >= ?
+              AND r.creator_id != ?
+              AND r.id NOT IN (
+                  SELECT ride_id FROM ride_riders WHERE user_id = ?
+              )
+            ORDER BY r.id DESC
+            """,
+            (payload.seats_requested, current_user["id"], current_user["id"]),
+        ).fetchall()
+
+        pending_ride_ids = {
+            row["ride_id"]
+            for row in conn.execute(
+                "SELECT ride_id FROM split_requests WHERE requester_id = ? AND status = 'pending'",
+                (current_user["id"],),
+            ).fetchall()
+        }
+
+        matches = []
+        for candidate in open_rides:
+            if candidate["id"] in payload.exclude_ride_ids:
+                continue
+            geo_eval = evaluate_geo_match(candidate, payload.pickup, payload.drop)
+            if not geo_eval:
+                continue
+
+            rider_rows = conn.execute(
+                """
+                SELECT rr.user_id, rr.distance_km, rr.pickup_label, rr.pickup_lat, rr.pickup_lng,
+                       rr.drop_label, rr.drop_lat, rr.drop_lng, u.full_name, u.commuter_badge
+                FROM ride_riders rr
+                JOIN users u ON u.id = rr.user_id
+                WHERE rr.ride_id = ?
+                ORDER BY rr.id ASC
+                """,
+                (candidate["id"],),
+            ).fetchall()
+            all_distances = [r["distance_km"] for r in rider_rows] + [dist_km]
+            combined_fare = calculate_auto_fare(max(all_distances))
+            shares = allocate_proportional_shares(combined_fare, all_distances)
+            projected_split = shares[-1]
+            projected_savings = max(0, solo_fare - projected_split)
+
+            score = geo_eval["overlap_pct"] - (geo_eval["pickup_distance_m"] / 100.0)
+            matches.append(
+                {
+                    "score": score,
+                    "ride_id": candidate["id"],
+                    "status": candidate["status"],
+                    "host_name": candidate["host_name"],
+                    "host_badge": candidate["host_badge"],
+                    "pickup_label": candidate["pickup_label"],
+                    "pickup_lat": candidate["pickup_lat"],
+                    "pickup_lng": candidate["pickup_lng"],
+                    "drop_label": candidate["drop_label"],
+                    "drop_lat": candidate["drop_lat"],
+                    "drop_lng": candidate["drop_lng"],
+                    "seats_occupied": candidate["seats_occupied"],
+                    "max_seats": candidate["max_seats"],
+                    "available_seats": candidate["max_seats"] - candidate["seats_occupied"],
+                    "pickup_distance_m": geo_eval["pickup_distance_m"],
+                    "drop_distance_m": geo_eval["drop_distance_m"],
+                    "overlap_pct": geo_eval["overlap_pct"],
+                    "match_reason": geo_eval["match_reason"],
+                    "my_distance_km": dist_km,
+                    "solo_fare": solo_fare,
+                    "estimated_split_fare": projected_split,
+                    "estimated_savings": projected_savings,
+                    "combined_total_fare": combined_fare,
+                    "already_requested": candidate["id"] in pending_ride_ids,
+                    "riders": [
+                        {
+                            "full_name": r["full_name"],
+                            "commuter_badge": r["commuter_badge"],
+                            "pickup_label": r["pickup_label"],
+                            "drop_label": r["drop_label"],
+                        }
+                        for r in rider_rows
+                    ],
+                }
+            )
+
+        matches.sort(key=lambda m: m["score"], reverse=True)
+        return {
+            "matches": matches,
+            "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"]),
+        }
+
+
+@app.post("/api/rides/{ride_id}/split-requests")
+def send_split_request(
+    ride_id: int,
+    payload: RideJoinRequest,
+    current_user: dict = Depends(require_passenger),
+):
+    """Send a fare-split request to an existing overlapping ride pool."""
+    dist_km = resolve_trip_distance_km(
+        payload.pickup, payload.drop, payload.route_distance_km
+    )
+    solo_fare = calculate_auto_fare(dist_km)
+    now = utc_now_iso()
+
+    with get_db() as conn:
+        ride = conn.execute("SELECT * FROM rides WHERE id = ?", (ride_id,)).fetchone()
+        if not ride or ride["status"] not in (
+            "searching_pool",
+            "waiting_driver",
+            "driver_assigned",
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This ride pool is no longer available.",
+            )
+        if ride["is_solo"]:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Solo rides do not accept fare splitting.",
+            )
+        if ride["max_seats"] - ride["seats_occupied"] < payload.seats_requested:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Not enough seats remaining in this auto.",
+            )
+        already_member = conn.execute(
+            "SELECT id FROM ride_riders WHERE ride_id = ? AND user_id = ?",
+            (ride_id, current_user["id"]),
+        ).fetchone()
+        if already_member:
+            raise HTTPException(status_code=409, detail="You are already in this ride.")
+
+        existing_pending = conn.execute(
+            """
+            SELECT id FROM split_requests
+            WHERE ride_id = ? AND requester_id = ? AND status = 'pending'
+            """,
+            (ride_id, current_user["id"]),
+        ).fetchone()
+        if existing_pending:
+            return {
+                "message": "Split request already sent.",
+                "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"]),
+            }
+
+        conn.execute(
+            """
+            INSERT INTO split_requests (
+                ride_id, requester_id, status, seats_requested,
+                pickup_label, pickup_lat, pickup_lng,
+                drop_label, drop_lat, drop_lng,
+                distance_km, solo_fare, created_at
+            ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ride_id,
+                current_user["id"],
+                payload.seats_requested,
+                payload.pickup.label.strip(),
+                payload.pickup.lat,
+                payload.pickup.lng,
+                payload.drop.label.strip(),
+                payload.drop.lat,
+                payload.drop.lng,
+                dist_km,
+                solo_fare,
+                now,
+            ),
+        )
+        return {
+            "message": "Split request sent!",
+            "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"]),
+        }
+
+
+@app.get("/api/rides/split-requests/outgoing")
+def get_outgoing_split_requests(current_user: dict = Depends(require_passenger)):
+    with get_db() as conn:
+        return {
+            "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"])
+        }
+
+
+@app.post("/api/rides/split-requests/{req_id}/cancel")
+def cancel_outgoing_split_request(
+    req_id: int, current_user: dict = Depends(require_passenger)
+):
+    with get_db() as conn:
+        conn.execute(
+            """
+            UPDATE split_requests
+            SET status = 'cancelled', responded_at = ?
+            WHERE id = ? AND requester_id = ? AND status = 'pending'
+            """,
+            (utc_now_iso(), req_id, current_user["id"]),
+        )
+        return {
+            "outgoing_requests": fetch_outgoing_split_requests(conn, current_user["id"])
+        }
+
+
+@app.post("/api/rides/{ride_id}/split-requests/{req_id}/respond")
+def respond_to_split_request(
+    ride_id: int,
+    req_id: int,
+    payload: SplitRespondRequest,
+    current_user: dict = Depends(require_passenger),
+):
+    """Allow an existing participant in ride_id to accept or decline a split request."""
+    now = utc_now_iso()
+    with get_db() as conn:
+        member = conn.execute(
+            "SELECT id FROM ride_riders WHERE ride_id = ? AND user_id = ?",
+            (ride_id, current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Not part of this ride.")
+
+        sr = conn.execute(
+            "SELECT * FROM split_requests WHERE id = ? AND ride_id = ?",
+            (req_id, ride_id),
+        ).fetchone()
+        if not sr or sr["status"] != "pending":
+            raise HTTPException(
+                status_code=409, detail="Split request is no longer pending."
+            )
+
+        if payload.action == "decline":
+            conn.execute(
+                "UPDATE split_requests SET status = 'declined', responded_at = ? WHERE id = ?",
+                (now, req_id),
+            )
+            return {"ride": build_ride_payload(conn, ride_id)}
+
+        ride = conn.execute("SELECT * FROM rides WHERE id = ?", (ride_id,)).fetchone()
+        if not ride or ride["status"] not in (
+            "searching_pool",
+            "waiting_driver",
+            "driver_assigned",
+        ):
+            raise HTTPException(status_code=409, detail="Ride is no longer open.")
+        if ride["is_solo"]:
+            raise HTTPException(status_code=409, detail="Solo ride cannot split.")
+        if ride["max_seats"] - ride["seats_occupied"] < sr["seats_requested"]:
+            raise HTTPException(
+                status_code=409, detail="Not enough seats remaining in this auto."
+            )
+
+        requester = conn.execute(
+            "SELECT * FROM users WHERE id = ?", (sr["requester_id"],)
+        ).fetchone()
+        if not requester:
+            raise HTTPException(status_code=404, detail="Requester not found.")
+
+        # Cancel any solo-owned searching_pool ride of the requester cleanly.
+        conn.execute(
+            """
+            UPDATE rides SET status = 'cancelled'
+            WHERE creator_id = ? AND status = 'searching_pool' AND driver_id IS NULL AND id != ?
+            """,
+            (sr["requester_id"], ride_id),
+        )
+
+        already_in = conn.execute(
+            "SELECT id FROM ride_riders WHERE ride_id = ? AND user_id = ?",
+            (ride_id, sr["requester_id"]),
+        ).fetchone()
+        if not already_in:
+            conn.execute(
+                """
+                INSERT INTO ride_riders (
+                    ride_id, user_id, seats_requested, pickup_label, pickup_lat, pickup_lng,
+                    drop_label, drop_lat, drop_lng, distance_km, solo_fare, split_fare,
+                    saved_amount, joined_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    ride_id,
+                    sr["requester_id"],
+                    sr["seats_requested"],
+                    sr["pickup_label"],
+                    sr["pickup_lat"],
+                    sr["pickup_lng"],
+                    sr["drop_label"],
+                    sr["drop_lat"],
+                    sr["drop_lng"],
+                    sr["distance_km"],
+                    sr["solo_fare"],
+                    sr["solo_fare"],
+                    now,
+                ),
+            )
+
+        if ride["status"] == "searching_pool":
+            conn.execute(
+                "UPDATE rides SET status = 'waiting_driver' WHERE id = ?", (ride_id,)
+            )
+
+        recalculate_ride_fares(conn, ride_id)
+        conn.execute(
+            "UPDATE split_requests SET status = 'accepted', responded_at = ? WHERE id = ?",
+            (now, req_id),
+        )
+        # Cancel requester's other pending requests so they don't join two rides.
+        conn.execute(
+            """
+            UPDATE split_requests SET status = 'cancelled', responded_at = ?
+            WHERE requester_id = ? AND status = 'pending' AND id != ?
+            """,
+            (now, sr["requester_id"], req_id),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO messages (ride_id, user_id, sender_name, sender_badge, content, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ride_id,
+                sr["requester_id"],
+                "RikShare",
+                "System",
+                f"{requester['full_name']} ({requester['commuter_badge']}) joined via accepted split request!",
+                now,
+            ),
+        )
+        return {"ride": build_ride_payload(conn, ride_id)}
 
 
 @app.get("/api/rides/history")
@@ -1127,6 +1562,23 @@ def create_ride_room(
         ).fetchone()
         if active_row:
             return {"ride": build_ride_payload(conn, active_row["id"])}
+
+        if payload.is_solo:
+            conn.execute(
+                """
+                UPDATE split_requests SET status = 'cancelled', responded_at = ?
+                WHERE requester_id = ? AND status = 'pending'
+                """,
+                (utc_now_iso(), current_user["id"]),
+            )
+            conn.execute(
+                """
+                UPDATE rides SET status = 'cancelled'
+                WHERE creator_id = ? AND status = 'searching_pool' AND driver_id IS NULL
+                  AND (SELECT COUNT(*) FROM ride_riders rr WHERE rr.ride_id = rides.id) = 1
+                """,
+                (current_user["id"],),
+            )
 
         ride_payload = insert_rider_and_create_ride(
             conn,
@@ -1359,6 +1811,10 @@ def cancel_or_leave_ride(ride_id: int, current_user: dict = Depends(get_current_
         if len(riders) <= 1:
             conn.execute(
                 "UPDATE rides SET status = 'cancelled' WHERE id = ?", (ride_id,)
+            )
+            conn.execute(
+                "UPDATE split_requests SET status = 'cancelled', responded_at = ? WHERE ride_id = ? AND status = 'pending'",
+                (utc_now_iso(), ride_id),
             )
             return {"message": "Ride cancelled."}
 

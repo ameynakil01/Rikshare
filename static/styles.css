@@ -210,6 +210,17 @@ body {
   border-color: var(--brand-amber);
 }
 
+.btn-dark-outline-btn {
+  background-color: #FFFFFF;
+  color: var(--ink-black);
+  border: 2px solid var(--ink-black);
+}
+
+.btn-dark-outline-btn:hover:not(:disabled) {
+  background-color: var(--ink-black);
+  color: var(--brand-yellow);
+}
+
 .btn-ghost {
   background-color: var(--canvas-bg);
   color: var(--ink-charcoal);
@@ -766,6 +777,10 @@ select:focus {
   background-color: var(--pin-drop);
 }
 
+.rik-marker-peer {
+  background-color: var(--status-green);
+}
+
 .bottom-sheet {
   position: relative;
   z-index: 600;
@@ -1004,8 +1019,124 @@ select:focus {
 
 .planner-cta-grid {
   display: grid;
-  grid-template-columns: 1.35fr 0.65fr;
+  grid-template-columns: 1.2fr 0.8fr;
   gap: 10px;
+}
+
+/* =========================================================
+   OVERLAPPING RIDERS & SPLIT REQUESTS
+   ========================================================= */
+.overlap-section,
+.outgoing-banner,
+.incoming-split-card {
+  background-color: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.outgoing-banner {
+  background-color: #FFFBEB;
+  border-color: var(--brand-yellow);
+}
+
+.incoming-split-card {
+  background-color: #111111;
+  color: #FFFFFF;
+  border: 2px solid var(--brand-yellow);
+  box-shadow: var(--shadow-lg);
+}
+
+.incoming-split-card .overlap-header h3 {
+  color: #FFFFFF;
+}
+
+.overlap-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.overlap-header h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+}
+
+.overlap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.overlap-card {
+  background-color: var(--canvas-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overlap-card.is-previewed {
+  border-color: var(--status-green);
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.25);
+}
+
+.incoming-split-card .overlap-card {
+  background-color: #1F2937;
+  border-color: #374151;
+  color: #FFFFFF;
+}
+
+.incoming-split-card .muted-text,
+.incoming-split-card .overlap-sub {
+  color: #D1D5DB;
+}
+
+.overlap-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.overlap-route {
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.overlap-sub {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.overlap-fare-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.overlap-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.overlap-actions .btn {
+  flex: 1;
+  padding: 8px 12px;
+  font-size: 0.82rem;
 }
 
 /* =========================================================

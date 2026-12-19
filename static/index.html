@@ -376,12 +376,33 @@
 
             <div class="planner-cta-grid">
               <button type="button" id="find-share-btn" class="btn btn-primary btn-block btn-lg">
-                Find Auto Share
+                Find Share
               </button>
-              <button type="button" id="request-solo-btn" class="btn btn-ghost btn-block">
-                Request Auto Solo
+              <button type="button" id="request-solo-btn" class="btn btn-dark-outline-btn btn-block">
+                Solo Ride (No Split)
               </button>
             </div>
+
+            <!-- Pending Outgoing Split Requests Banner -->
+            <section id="outgoing-split-banner" class="outgoing-banner is-hidden" aria-live="polite">
+              <div class="overlap-header">
+                <h3>Sent Split Requests</h3>
+                <span class="poll-pill">Waiting Approval</span>
+              </div>
+              <div id="outgoing-split-list" class="overlap-list"></div>
+            </section>
+
+            <!-- Live Overlapping Riders Going Your Way -->
+            <section id="planner-overlap-section" class="overlap-section is-hidden" aria-label="Overlapping riders going your way">
+              <div class="overlap-header">
+                <div>
+                  <h3>Overlapping Riders Going Your Way</h3>
+                  <p class="muted-text">See who is heading along your route &amp; send a fare-split request</p>
+                </div>
+                <span class="poll-pill">Live · 3s</span>
+              </div>
+              <div id="planner-overlap-list" class="overlap-list"></div>
+            </section>
           </div>
 
           <!-- VIEW P2: Active Ride Room (Searching / Waiting Driver / Driver Assigned / In Progress) -->
@@ -444,14 +465,38 @@
               </div>
             </section>
 
+            <!-- Incoming Split Requests (for Host/Participants in open pool) -->
+            <section id="incoming-split-section" class="incoming-split-card is-hidden" aria-live="polite">
+              <div class="overlap-header">
+                <div>
+                  <span class="verify-kicker">SPLIT FARE REQUEST</span>
+                  <h3>Co-Rider Wants to Split Fare</h3>
+                </div>
+                <span id="incoming-split-count" class="savings-pill">1 Request</span>
+              </div>
+              <div id="incoming-split-list" class="overlap-list"></div>
+            </section>
+
+            <!-- Overlapping Riders also visible while in searching_pool -->
+            <section id="room-overlap-section" class="overlap-section is-hidden" aria-label="Nearby overlapping pools">
+              <div class="overlap-header">
+                <div>
+                  <h3>Overlapping Pools Nearby</h3>
+                  <p class="muted-text">Send a split request to join an existing ride along your route</p>
+                </div>
+                <span class="poll-pill">Live · 3s</span>
+              </div>
+              <div id="room-overlap-list" class="overlap-list"></div>
+            </section>
+
             <!-- Dynamic Proportional Fare Breakdown -->
             <section class="fare-breakdown-card" aria-label="Dynamic proportional fare breakdown">
               <div class="breakdown-top">
                 <div>
-                  <span class="box-label">Total Auto Fare</span>
+                  <span id="p-fare-label" class="box-label">Total Auto Fare</span>
                   <strong id="p-total-fare" class="big-fare">₹0</strong>
                 </div>
-                <div class="formula-chip">
+                <div id="p-fare-formula-chip" class="formula-chip">
                   Share = Total × (Your km ÷ Sum km)
                 </div>
               </div>
@@ -631,10 +676,10 @@
 
       <footer class="modal-footer">
         <button type="button" id="accept-match-btn" class="btn btn-primary btn-block">
-          Accept &amp; Share
+          Send Split Request
         </button>
         <button type="button" id="decline-match-btn" class="btn btn-ghost btn-block">
-          Request Auto Solo
+          Solo Ride (No Split)
         </button>
       </footer>
     </div>

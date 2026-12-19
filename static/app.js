@@ -26,6 +26,10 @@
     dropMarker: null,
     routeCasingLine: null,
     routeLine: null,
+    peerPickupMarker: null,
+    peerDropMarker: null,
+    peerRouteLine: null,
+    previewedPeerId: null,
     routeDistanceKm: null,
     seatsRequested: 1,
     pendingMatch: null,
@@ -34,8 +38,10 @@
     previewedRideId: null,
     currentRide: null,
     pollTimer: null,
+    plannerPollTimer: null,
     lastPassengerMsgCount: 0,
     lastDriverMsgCount: 0,
+    lastPendingSplitCount: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -186,21 +192,27 @@
           applyPassengerRideState(current.ride);
         } else {
           showPassengerView('planner');
+          renderOutgoingRequestsBanner(current ? current.outgoing_requests || [] : []);
+          startPlannerOverlapPolling();
         }
       } catch {
         showPassengerView('planner');
+        startPlannerOverlapPolling();
       }
     }
   }
 
   function exitToAuth() {
     stopPolling();
+    stopPlannerOverlapPolling();
     clearMapAll();
     state.token = null;
     state.user = null;
     state.currentRide = null;
     state.pendingMatch = null;
     state.previewedRideId = null;
+    state.previewedPeerId = null;
+    state.lastPendingSplitCount = 0;
     state.ignoredRequestIds.clear();
     localStorage.removeItem(TOKEN_KEY);
 
@@ -276,8 +288,13 @@
   // Shared Leaflet Map, Presets, Nominatim & OSRM Routing
   // -------------------------------------------------------------------------
   function createPinIcon(kind) {
-    const letter = kind === 'pickup' ? 'P' : 'D';
-    const cls = kind === 'pickup' ? 'rik-marker-pickup' : 'rik-marker-drop';
+    const letter = kind === 'pickup' ? 'P' : kind === 'drop' ? 'D' : 'C';
+    const cls =
+      kind === 'pickup'
+        ? 'rik-marker-pickup'
+        : kind === 'drop'
+          ? 'rik-marker-drop'
+          : 'rik-marker-peer';
     return L.divIcon({
       className: 'rik-pin-wrapper',
       html: `<div class="rik-marker ${cls}"><span>${letter}</span></div>`,
@@ -355,8 +372,25 @@
     }
   }
 
+  function clearPeerOverlay() {
+    if (state.peerRouteLine && state.map) {
+      state.map.removeLayer(state.peerRouteLine);
+      state.peerRouteLine = null;
+    }
+    if (state.peerPickupMarker && state.map) {
+      state.map.removeLayer(state.peerPickupMarker);
+      state.peerPickupMarker = null;
+    }
+    if (state.peerDropMarker && state.map) {
+      state.map.removeLayer(state.peerDropMarker);
+      state.peerDropMarker = null;
+    }
+    state.previewedPeerId = null;
+  }
+
   function clearMapAll() {
     clearRouteLines();
+    clearPeerOverlay();
     if (state.pickupMarker && state.map) {
       state.map.removeLayer(state.pickupMarker);
       state.pickupMarker = null;
@@ -368,6 +402,32 @@
     state.pickup = null;
     state.drop = null;
     state.routeDistanceKm = null;
+  }
+
+  function showPeerPathOnMap(peer) {
+    if (!state.map || !peer) return;
+    clearPeerOverlay();
+    state.previewedPeerId = peer.ride_id || peer.id;
+
+    const p = [peer.pickup_lat, peer.pickup_lng];
+    const d = [peer.drop_lat, peer.drop_lng];
+    state.peerPickupMarker = L.marker(p, { icon: createPinIcon('peer') })
+      .bindPopup(`Co-rider Pickup: ${peer.pickup_label}`)
+      .addTo(state.map);
+    state.peerDropMarker = L.marker(d, { icon: createPinIcon('peer') })
+      .bindPopup(`Co-rider Drop: ${peer.drop_label}`)
+      .addTo(state.map);
+    state.peerRouteLine = L.polyline([p, d], {
+      color: '#16A34A',
+      weight: 4,
+      opacity: 0.9,
+      dashArray: '6 8',
+    }).addTo(state.map);
+
+    const bounds = L.latLngBounds([p, d]);
+    if (state.pickup) bounds.extend([state.pickup.lat, state.pickup.lng]);
+    if (state.drop) bounds.extend([state.drop.lat, state.drop.lng]);
+    state.map.fitBounds(bounds, { padding: [40, 40] });
   }
 
   function drawRoutePolyline(latLngs, dashed = false) {
@@ -489,11 +549,13 @@
     if (!state.user || state.user.role !== 'passenger') return;
     if (!state.pickup || !state.drop) {
       clearRouteLines();
+      clearPeerOverlay();
       state.routeDistanceKm = null;
       $('est-distance-val').textContent = '-- km';
       $('est-solo-fare').textContent = '₹--';
       $('est-split-fare').textContent = '₹--';
       $('est-savings-pill').classList.add('is-hidden');
+      $('planner-overlap-section').classList.add('is-hidden');
       return;
     }
 
@@ -509,6 +571,7 @@
       $('est-savings-pill').textContent = `Save ₹${estSave}`;
       $('est-savings-pill').classList.toggle('is-hidden', estSave <= 0);
       $('route-source-badge').textContent = sourceLabel;
+      refreshPlannerOverlaps();
     });
   }
 
@@ -569,8 +632,38 @@
     }
   }
 
+  function stopPlannerOverlapPolling() {
+    if (state.plannerPollTimer) {
+      clearInterval(state.plannerPollTimer);
+      state.plannerPollTimer = null;
+    }
+  }
+
+  function startPlannerOverlapPolling() {
+    stopPlannerOverlapPolling();
+    state.plannerPollTimer = setInterval(async () => {
+      if (!state.user || state.user.role !== 'passenger' || state.currentRide) return;
+      try {
+        const cur = await apiFetch('/api/rides/current');
+        if (cur && cur.ride) {
+          stopPlannerOverlapPolling();
+          applyPassengerRideState(cur.ride);
+          showToast('Split request accepted! Joined the shared auto.', 'success');
+          return;
+        }
+        renderOutgoingRequestsBanner(cur ? cur.outgoing_requests || [] : []);
+        if (state.pickup && state.drop) {
+          await refreshPlannerOverlaps();
+        }
+      } catch (err) {
+        if (err.status === 401) exitToAuth();
+      }
+    }, POLL_INTERVAL_MS);
+  }
+
   function startPassengerPolling(rideId) {
     stopPolling();
+    stopPlannerOverlapPolling();
     state.pollTimer = setInterval(async () => {
       try {
         const data = await apiFetch(`/api/rides/${rideId}/status`);
@@ -579,9 +672,16 @@
         const prevStatus = state.currentRide ? state.currentRide.status : null;
         const prevCount = state.currentRide ? state.currentRide.riders.length : 0;
         const prevDriver = state.currentRide ? state.currentRide.driver_id : null;
+        const prevReqCount = state.currentRide
+          ? (state.currentRide.pending_split_requests || []).length
+          : 0;
 
         applyPassengerRideState(data.ride);
 
+        const nextReqCount = (data.ride.pending_split_requests || []).length;
+        if (nextReqCount > prevReqCount) {
+          showToast('New fare-split request received!', 'success');
+        }
         if (data.ride.riders.length > prevCount && prevCount > 0) {
           showToast('Co-rider joined! Dynamic fare split updated.', 'success');
         }
@@ -606,6 +706,10 @@
             'success'
           );
         }
+
+        if (data.ride.status === 'searching_pool' && !data.ride.is_solo && data.ride.riders.length === 1) {
+          await refreshRoomOverlaps(data.ride);
+        }
       } catch (err) {
         if (err.status === 401) exitToAuth();
       }
@@ -623,6 +727,320 @@
   function showPassengerView(viewName) {
     $('planner-view').classList.toggle('is-hidden', viewName !== 'planner');
     $('passenger-ride-view').classList.toggle('is-hidden', viewName !== 'ride');
+  }
+
+  function renderOutgoingRequestsBanner(requests) {
+    const banner = $('outgoing-split-banner');
+    const list = $('outgoing-split-list');
+    list.innerHTML = '';
+    if (!requests || !requests.length) {
+      banner.classList.add('is-hidden');
+      return;
+    }
+    banner.classList.remove('is-hidden');
+
+    requests.forEach((req) => {
+      const card = document.createElement('div');
+      card.className = 'overlap-card';
+
+      const top = document.createElement('div');
+      top.className = 'overlap-top';
+
+      const left = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'overlap-route';
+      title.textContent = `Request to ${req.host_name} (${req.host_badge})`;
+      const sub = document.createElement('div');
+      sub.className = 'overlap-sub';
+      sub.textContent = `Host route: ${req.host_pickup_label} → ${req.host_drop_label}`;
+      left.appendChild(title);
+      left.appendChild(sub);
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-danger-outline btn-xs';
+      cancelBtn.textContent = 'Cancel Request';
+      cancelBtn.addEventListener('click', async () => {
+        try {
+          const res = await apiFetch(`/api/rides/split-requests/${req.id}/cancel`, {
+            method: 'POST',
+          });
+          renderOutgoingRequestsBanner(res.outgoing_requests || []);
+          await refreshPlannerOverlaps();
+          showToast('Split request cancelled.');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      top.appendChild(left);
+      top.appendChild(cancelBtn);
+      card.appendChild(top);
+      list.appendChild(card);
+    });
+  }
+
+  function renderOverlappingList(sectionEl, listEl, matches, ridePayload) {
+    listEl.innerHTML = '';
+    if (!matches || !matches.length) {
+      sectionEl.classList.remove('is-hidden');
+      const empty = document.createElement('p');
+      empty.className = 'muted-text';
+      empty.textContent = 'No overlapping co-riders on this corridor right now. Click "Find Share" to open your route for others!';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    sectionEl.classList.remove('is-hidden');
+    matches.forEach((m) => {
+      const card = document.createElement('article');
+      card.className = `overlap-card ${state.previewedPeerId === m.ride_id ? 'is-previewed' : ''}`;
+
+      const top = document.createElement('div');
+      top.className = 'overlap-top';
+
+      const left = document.createElement('div');
+      const ridersDesc = m.riders
+        .map((r) => `${r.full_name} (${r.commuter_badge}): ${r.pickup_label} → ${r.drop_label}`)
+        .join(' | ');
+      const route = document.createElement('div');
+      route.className = 'overlap-route';
+      route.textContent = `${m.host_name}: ${m.pickup_label} → ${m.drop_label}`;
+      const sub = document.createElement('div');
+      sub.className = 'overlap-sub';
+      sub.textContent =
+        `${m.seats_occupied}/${m.max_seats} Seats · Pickup ${m.pickup_distance_m}m away · ${m.match_reason}`;
+      const detailSub = document.createElement('div');
+      detailSub.className = 'overlap-sub';
+      detailSub.textContent = ridersDesc;
+      left.appendChild(route);
+      left.appendChild(sub);
+      left.appendChild(detailSub);
+
+      const badge = document.createElement('span');
+      badge.className = 'savings-pill';
+      badge.textContent = `${m.overlap_pct}% Overlap`;
+
+      top.appendChild(left);
+      top.appendChild(badge);
+
+      const fareLine = document.createElement('div');
+      fareLine.className = 'overlap-fare-line';
+      const fareText = document.createElement('span');
+      fareText.className = 'overlap-sub';
+      fareText.textContent = `Your Solo ₹${m.solo_fare} → Split ₹${m.estimated_split_fare}`;
+      const savePill = document.createElement('span');
+      savePill.className = 'savings-pill';
+      savePill.textContent = `Save ₹${m.estimated_savings}`;
+      fareLine.appendChild(fareText);
+      fareLine.appendChild(savePill);
+
+      const actions = document.createElement('div');
+      actions.className = 'overlap-actions';
+
+      const seeBtn = document.createElement('button');
+      seeBtn.type = 'button';
+      seeBtn.className = 'btn btn-ghost-sm';
+      seeBtn.textContent = 'See Path on Map';
+      seeBtn.addEventListener('click', () => {
+        showPeerPathOnMap(m);
+        renderOverlappingList(sectionEl, listEl, matches, ridePayload);
+      });
+
+      const reqBtn = document.createElement('button');
+      reqBtn.type = 'button';
+      reqBtn.className = m.already_requested ? 'btn btn-ghost-sm' : 'btn btn-primary';
+      reqBtn.disabled = m.already_requested;
+      reqBtn.textContent = m.already_requested ? 'Split Request Sent' : 'Send Split Request';
+      reqBtn.addEventListener('click', async () => {
+        await sendSplitRequestToRide(m.ride_id, ridePayload, reqBtn);
+      });
+
+      actions.appendChild(seeBtn);
+      actions.appendChild(reqBtn);
+
+      card.appendChild(top);
+      card.appendChild(fareLine);
+      card.appendChild(actions);
+      listEl.appendChild(card);
+    });
+  }
+
+  async function sendSplitRequestToRide(rideId, ridePayload, btn = null) {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiFetch(`/api/rides/${rideId}/split-requests`, {
+        method: 'POST',
+        body: JSON.stringify({
+          pickup: ridePayload.pickup,
+          drop: ridePayload.drop,
+          seats_requested: ridePayload.seats_requested,
+          route_distance_km: ridePayload.route_distance_km,
+        }),
+      });
+      renderOutgoingRequestsBanner(res.outgoing_requests || []);
+      showToast('Split request sent! Waiting for co-rider approval.', 'success');
+      if (state.pickup && state.drop && !state.currentRide) {
+        await refreshPlannerOverlaps();
+      }
+      if (state.currentRide && state.currentRide.status === 'searching_pool') {
+        await refreshRoomOverlaps(state.currentRide);
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function refreshPlannerOverlaps() {
+    if (!state.user || state.user.role !== 'passenger' || state.currentRide) return;
+    if (!state.pickup || !state.drop || !state.routeDistanceKm) return;
+    try {
+      const payload = buildSearchPayload();
+      const data = await apiFetch('/api/rides/overlapping', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      renderOverlappingList(
+        $('planner-overlap-section'),
+        $('planner-overlap-list'),
+        data.matches || [],
+        payload
+      );
+      renderOutgoingRequestsBanner(data.outgoing_requests || []);
+    } catch {
+      // Ignore transient overlap polling errors.
+    }
+  }
+
+  async function refreshRoomOverlaps(ride) {
+    if (!ride || ride.is_solo || ride.status !== 'searching_pool' || ride.riders.length > 1) {
+      $('room-overlap-section').classList.add('is-hidden');
+      return;
+    }
+    const me = ride.riders[0];
+    if (!me) return;
+    const payload = {
+      pickup: { label: me.pickup_label, lat: me.pickup_lat, lng: me.pickup_lng },
+      drop: { label: me.drop_label, lat: me.drop_lat, lng: me.drop_lng },
+      seats_requested: me.seats_requested,
+      route_distance_km: me.distance_km,
+      exclude_ride_ids: [],
+    };
+    try {
+      const data = await apiFetch('/api/rides/overlapping', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const matches = data.matches || [];
+      if (!matches.length) {
+        $('room-overlap-section').classList.add('is-hidden');
+      } else {
+        renderOverlappingList(
+          $('room-overlap-section'),
+          $('room-overlap-list'),
+          matches,
+          payload
+        );
+      }
+    } catch {
+      // Ignore transient error.
+    }
+  }
+
+  function renderIncomingSplitRequests(ride) {
+    const section = $('incoming-split-section');
+    const list = $('incoming-split-list');
+    const pending = ride.pending_split_requests || [];
+    list.innerHTML = '';
+
+    if (!pending.length || ride.is_solo) {
+      section.classList.add('is-hidden');
+      return;
+    }
+
+    section.classList.remove('is-hidden');
+    $('incoming-split-count').textContent =
+      `${pending.length} Request${pending.length > 1 ? 's' : ''}`;
+
+    pending.forEach((req) => {
+      const card = document.createElement('div');
+      card.className = 'overlap-card';
+
+      const top = document.createElement('div');
+      top.className = 'overlap-top';
+
+      const left = document.createElement('div');
+      const nameLine = document.createElement('div');
+      nameLine.className = 'overlap-route';
+      nameLine.textContent = `${req.requester_name} (${req.requester_badge})`;
+      const routeLine = document.createElement('div');
+      routeLine.className = 'overlap-sub';
+      routeLine.textContent = `Route: ${req.pickup_label} → ${req.drop_label} (${req.distance_km.toFixed(1)} km)`;
+      const impactLine = document.createElement('div');
+      impactLine.className = 'overlap-sub';
+      impactLine.textContent =
+        `Your fare drops to ₹${req.projected_host_fare} · Their share ₹${req.projected_requester_fare} (Total ₹${req.projected_total_fare})`;
+
+      left.appendChild(nameLine);
+      left.appendChild(routeLine);
+      left.appendChild(impactLine);
+      top.appendChild(left);
+
+      const actions = document.createElement('div');
+      actions.className = 'overlap-actions';
+
+      const pathBtn = document.createElement('button');
+      pathBtn.type = 'button';
+      pathBtn.className = 'btn btn-ghost-sm';
+      pathBtn.textContent = 'See Path';
+      pathBtn.addEventListener('click', () => showPeerPathOnMap(req));
+
+      const acceptBtn = document.createElement('button');
+      acceptBtn.type = 'button';
+      acceptBtn.className = 'btn btn-success';
+      acceptBtn.textContent = 'Accept Split';
+      acceptBtn.addEventListener('click', () =>
+        respondSplitRequest(ride.id, req.id, 'accept', acceptBtn)
+      );
+
+      const declineBtn = document.createElement('button');
+      declineBtn.type = 'button';
+      declineBtn.className = 'btn btn-danger-outline';
+      declineBtn.textContent = 'Decline';
+      declineBtn.addEventListener('click', () =>
+        respondSplitRequest(ride.id, req.id, 'decline', declineBtn)
+      );
+
+      actions.appendChild(pathBtn);
+      actions.appendChild(acceptBtn);
+      actions.appendChild(declineBtn);
+
+      card.appendChild(top);
+      card.appendChild(actions);
+      list.appendChild(card);
+    });
+  }
+
+  async function respondSplitRequest(rideId, reqId, action, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiFetch(`/api/rides/${rideId}/split-requests/${reqId}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      clearPeerOverlay();
+      applyPassengerRideState(res.ride);
+      showToast(
+        action === 'accept' ? 'Split accepted! Fare updated.' : 'Split request declined.',
+        action === 'accept' ? 'success' : 'info'
+      );
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function buildSearchPayload() {
@@ -668,7 +1086,7 @@
       showToast(err.message, 'error');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Find Auto Share';
+      btn.textContent = 'Find Share';
     }
   }
 
@@ -683,8 +1101,9 @@
         method: 'POST',
         body: JSON.stringify({ ...payload, mode: 'waiting_driver', is_solo: true }),
       });
+      clearPeerOverlay();
       applyPassengerRideState(res.ride);
-      showToast('Solo auto request dispatched to nearby captains.');
+      showToast('Solo ride requested (no bill splitting).');
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -722,19 +1141,9 @@
 
     try {
       const payload = buildSearchPayload();
-      const res = await apiFetch(`/api/rides/${rideId}/join`, {
-        method: 'POST',
-        body: JSON.stringify({
-          pickup: payload.pickup,
-          drop: payload.drop,
-          seats_requested: payload.seats_requested,
-          route_distance_km: payload.route_distance_km,
-        }),
-      });
+      await sendSplitRequestToRide(rideId, payload, btn);
       closeMatchDialog();
       state.pendingMatch = null;
-      applyPassengerRideState(res.ride);
-      showToast('Auto pool joined! Dynamic split active.', 'success');
     } catch (err) {
       closeMatchDialog();
       showToast(err.message, 'error');
@@ -841,13 +1250,19 @@
     state.currentRide = ride;
     if (!ride || ride.status === 'cancelled' || ride.status === 'completed') {
       stopPolling();
+      clearPeerOverlay();
       state.currentRide = null;
       state.lastPassengerMsgCount = 0;
       state.declinedRideIds = [];
       showPassengerView('planner');
+      startPlannerOverlapPolling();
+      if (state.pickup && state.drop) {
+        refreshPlannerOverlaps();
+      }
       return;
     }
 
+    stopPlannerOverlapPolling();
     showPassengerView('ride');
 
     // Status header
@@ -856,15 +1271,19 @@
     if (ride.status === 'in_progress') {
       badge.textContent = 'Trip Started';
       badge.className = 'status-badge status-active';
-      title.textContent = 'Auto Trip In Progress';
+      title.textContent = ride.is_solo ? 'Solo Auto Trip In Progress' : 'Auto Trip In Progress';
     } else if (ride.status === 'driver_assigned') {
       badge.textContent = 'Driver Arriving';
       badge.className = 'status-badge status-active';
       title.textContent = 'Captain Assigned to Your Auto';
     } else if (ride.status === 'waiting_driver') {
-      badge.textContent = ride.is_solo ? 'Waiting for Captain' : 'Pooled · Waiting Captain';
+      badge.textContent = ride.is_solo ? 'Solo Ride (No Split)' : 'Pooled · Waiting Captain';
       badge.className = 'status-badge status-searching';
-      title.textContent = ride.riders.length > 1 ? 'Shared Pool Ready' : 'Solo Auto Requested';
+      title.textContent = ride.is_solo
+        ? 'Solo Auto Requested'
+        : ride.riders.length > 1
+          ? 'Shared Pool Ready'
+          : 'Waiting for Captain';
     } else {
       badge.textContent = 'Searching Pool';
       badge.className = 'status-badge status-searching';
@@ -891,7 +1310,7 @@
 
     if (!hasDriver) {
       $('p-dispatch-headline').textContent = ride.is_solo
-        ? 'Dispatching solo auto to nearby captains...'
+        ? 'Dispatching solo auto (no fare splitting) to nearby captains...'
         : 'Searching co-riders (800m) & notifying nearby captains...';
       $('p-dispatch-route').textContent = `${ride.pickup_label} → ${ride.drop_label}`;
     } else {
@@ -906,7 +1325,21 @@
       $('v-call-link').href = `tel:${d.driver_phone.replace(/\s+/g, '')}`;
     }
 
-    // Fare & riders
+    // Incoming split requests & nearby overlapping pools
+    renderIncomingSplitRequests(ride);
+    if (ride.status !== 'searching_pool' || ride.is_solo || ride.riders.length > 1) {
+      $('room-overlap-section').classList.add('is-hidden');
+    } else {
+      refreshRoomOverlaps(ride);
+    }
+
+    // Fare & riders (clear distinction for Solo No-Split vs Shared)
+    $('p-fare-label').textContent = ride.is_solo
+      ? 'Solo Auto Fare (No Split)'
+      : 'Total Auto Fare';
+    $('p-fare-formula-chip').textContent = ride.is_solo
+      ? 'Full Fare · No Bill Splitting'
+      : 'Share = Total × (Your km ÷ Sum km)';
     $('p-total-fare').textContent = `₹${ride.total_fare}`;
     renderRidersList($('p-riders-list'), ride);
     renderChatBox($('p-chat-box'), ride.messages, 'lastPassengerMsgCount');
@@ -928,8 +1361,10 @@
       const me = res.ride.riders.find((r) => state.user && r.user_id === state.user.id);
       const saved = me ? me.saved_amount : 0;
       stopPolling();
+      clearPeerOverlay();
       state.currentRide = null;
       showPassengerView('planner');
+      startPlannerOverlapPolling();
       showToast(
         saved > 0 ? `Ride settled! Saved ₹${saved}.` : 'Ride settled!',
         'success'
@@ -944,8 +1379,10 @@
     try {
       await apiFetch(`/api/rides/${state.currentRide.id}/cancel`, { method: 'POST' });
       stopPolling();
+      clearPeerOverlay();
       state.currentRide = null;
       showPassengerView('planner');
+      startPlannerOverlapPolling();
       showToast('Ride cancelled.');
     } catch (err) {
       showToast(err.message, 'error');
